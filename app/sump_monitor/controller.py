@@ -49,11 +49,15 @@ class Controller(QObject):
         self.power = PowerGuard()
 
         self._keys: dict[str, bytes] = {}
+        self.needs_repair: set[str] = set()    # paired, but the pairing key is missing/unreadable
         for mac, d in self.cfg.devices.items():
             key = config.get_pairing_key(mac)
             if key:
                 self._keys[mac] = key
-            self.monitor.add_device(mac, d.name, d.threshold_s, (d.last_boot, d.last_seq))
+                self.monitor.add_device(mac, d.name, d.threshold_s, (d.last_boot, d.last_seq))
+            else:
+                # Without its key we can't verify its heartbeats; don't report it as "lost".
+                self.needs_repair.add(mac)
         self._smtp_password = config.get_smtp_password(self.cfg.smtp_sender) or ""
         self.cloud_key: str | None = config.get_cloud_key() if self.cfg.cloud_enabled else None
         self.cloud_state: dict[str, dict] = {}       # mac → last sync_device() result
@@ -94,6 +98,15 @@ class Controller(QObject):
         self.cloud_sync()
         if self.cfg.armed:
             self.log.write("STARTED", f"Monitor started (armed), watching {len(self.cfg.devices)} device(s)")
+        if config.unreadable_secrets:
+            what = []
+            if any(a.startswith("smtp:") for a in config.unreadable_secrets):
+                what.append("the Gmail app password (re-enter it in Settings)")
+            if any(a.startswith("pairing:") for a in config.unreadable_secrets):
+                what.append("device pairing keys (plug each device in by USB and configure it again)")
+            if "healthchecks:api_key" in config.unreadable_secrets:
+                what.append("the cloud alerts API key (reconnect in Cloud alerts)")
+            self.status.emit("Saved secrets could not be read from the keychain: " + "; ".join(what) + ".")
         if self.emails.pending():
             self.status.emit(f"{self.emails.pending()} queued email(s) from a previous session will be retried.")
 
@@ -110,6 +123,8 @@ class Controller(QObject):
         try:
             hb = protocol.decode(data, self._keys.get)
         except protocol.UnknownDevice as e:
+            if e.mac in self.needs_repair:
+                return                           # shown as "re-pair needed", not as a stranger
             first = e.mac not in self.unpaired
             self.unpaired[e.mac] = (e.name, ip, datetime.now())
             if first:
@@ -256,6 +271,7 @@ class Controller(QObject):
             self.cloud_state[mac] = cr
         config.save(self.cfg)
         self.monitor.add_device(mac, name, threshold_s, (0, -1))   # new key → new counter history
+        self.needs_repair.discard(mac)
         self.unpaired.pop(mac, None)
         if self.cfg.armed:
             self.log.write("DEVICE PAIRED", f"Paired “{name}” ({mac}); heartbeat every {interval_s}s, "
@@ -281,6 +297,7 @@ class Controller(QObject):
         config.save(self.cfg)
         config.delete_pairing_key(mac)
         self._keys.pop(mac, None)
+        self.needs_repair.discard(mac)
         self.cloud_state.pop(mac, None)
         if d.cloud_uuid and self.cloud_key:
             self._cloud_delete([d.cloud_uuid])

@@ -15,6 +15,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent
 NAME = "Sump Pump Monitor"
 sys.path.insert(0, str(APP))
+sys.path.insert(0, str(APP / "tools"))
 from sump_monitor import __version__  # noqa: E402
 
 icon = APP / "assets" / ("icon.icns" if sys.platform == "darwin" else "icon.ico")
@@ -45,8 +46,13 @@ if sys.platform == "darwin":
         "NSHighResolutionCapable": True,
     })
     plist_path.write_bytes(plistlib.dumps(plist))
-    # Info.plist changed, so re-apply the ad-hoc signature.
-    subprocess.check_call(["codesign", "--force", "--deep", "--sign", "-", str(bundle)])
+    # Sign with a stable local identity. Keychain access grants are tied to the app's signature; an
+    # ad-hoc signature changes on every build, which made macOS ask for the keychain password again
+    # after each rebuild. A fixed self-signed certificate keeps the app's identity the same.
+    from signing import ensure_identity          # noqa: E402  (tools/signing.py)
+    identity, keychain = ensure_identity()
+    subprocess.check_call(["codesign", "--force", "--deep", "--sign", identity, "--keychain", keychain,
+                           str(bundle)])
     print(f"Built {bundle}")
 
     if "--install" in sys.argv:

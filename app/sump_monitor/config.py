@@ -102,19 +102,49 @@ def save(cfg: AppConfig) -> None:
 
 
 # ---------------------------------------------------------------- secrets
+# Reads never raise: if the OS credential store refuses (e.g. the user clicks "Deny" on the macOS
+# keychain prompt) the secret is treated as missing and the app keeps running. Names of secrets that
+# could not be read are collected in unreadable_secrets so the UI can explain.
+
+unreadable_secrets: set[str] = set()
+
+
+def _get(account: str) -> str | None:
+    try:
+        return keyring.get_password(KEYRING_SERVICE, account)
+    except Exception:  # noqa: BLE001 — keyring backends raise various types on denial/lock
+        unreadable_secrets.add(account)
+        return None
+
+
+def _delete(account: str) -> None:
+    try:
+        keyring.delete_password(KEYRING_SERVICE, account)
+    except Exception:  # noqa: BLE001 — missing or inaccessible; nothing more to do
+        pass
+
+
+def _set(account: str, value: str) -> None:
+    """Store a secret. If an old copy can't be updated (access denied), replace it."""
+    try:
+        keyring.set_password(KEYRING_SERVICE, account, value)
+    except Exception:  # noqa: BLE001
+        _delete(account)
+        keyring.set_password(KEYRING_SERVICE, account, value)
+    unreadable_secrets.discard(account)
 
 def get_smtp_password(sender: str) -> str | None:
     if not sender:
         return None
-    return keyring.get_password(KEYRING_SERVICE, f"smtp:{sender.lower()}")
+    return _get(f"smtp:{sender.lower()}")
 
 
 def set_smtp_password(sender: str, password: str) -> None:
-    keyring.set_password(KEYRING_SERVICE, f"smtp:{sender.lower()}", password)
+    _set(f"smtp:{sender.lower()}", password)
 
 
 def get_pairing_key(mac: str) -> bytes | None:
-    v = keyring.get_password(KEYRING_SERVICE, f"pairing:{mac}")
+    v = _get(f"pairing:{mac}")
     if not v:
         return None
     try:
@@ -124,26 +154,20 @@ def get_pairing_key(mac: str) -> bytes | None:
 
 
 def set_pairing_key(mac: str, key: bytes) -> None:
-    keyring.set_password(KEYRING_SERVICE, f"pairing:{mac}", key.hex())
+    _set(f"pairing:{mac}", key.hex())
 
 
 def delete_pairing_key(mac: str) -> None:
-    try:
-        keyring.delete_password(KEYRING_SERVICE, f"pairing:{mac}")
-    except keyring.errors.PasswordDeleteError:
-        pass
+    _delete(f"pairing:{mac}")
 
 
 def get_cloud_key() -> str | None:
-    return keyring.get_password(KEYRING_SERVICE, "healthchecks:api_key")
+    return _get("healthchecks:api_key")
 
 
 def set_cloud_key(key: str) -> None:
-    keyring.set_password(KEYRING_SERVICE, "healthchecks:api_key", key)
+    _set("healthchecks:api_key", key)
 
 
 def delete_cloud_key() -> None:
-    try:
-        keyring.delete_password(KEYRING_SERVICE, "healthchecks:api_key")
-    except keyring.errors.PasswordDeleteError:
-        pass
+    _delete("healthchecks:api_key")

@@ -744,7 +744,9 @@ class MainWindow(QMainWindow):
         for row, d in enumerate(devs):
             st = ctl.monitor.devices.get(d.mac)
             state = st.state if st else WAITING
-            if state == LOST:
+            if d.mac in ctl.needs_repair:
+                status, color = "⚠ Re-pair needed: plug in by USB", AMBER
+            elif state == LOST:
                 n_lost += 1
                 status, color = "⚠ POWER/HEARTBEAT LOST", RED
             elif state == OK:
