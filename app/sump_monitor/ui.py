@@ -6,15 +6,16 @@ import sys
 import threading
 from datetime import datetime
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
-    QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter,
+    QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox,
+    QSplitter,
     QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import APP_DISPLAY_NAME, config, serial_link
+from . import APP_DISPLAY_NAME, config, firmware_bundle, serial_link
 from . import cloud as cloud_mod
 from .protocol import fingerprint
 from .controller import SIMULATED_OUTAGE_S, Controller
@@ -96,6 +97,7 @@ def ago(t: datetime | None) -> str:
 class DeviceDetector(QObject):
     """Polls for ESP32-S3 serial ports and probes new ones for the sump monitor firmware."""
     detected = Signal(str, dict)          # port, hello response
+    unknown = Signal(str)                 # ESP32 port that isn't running sump monitor firmware
     ports_changed = Signal()
 
     def __init__(self, parent=None):
@@ -103,9 +105,15 @@ class DeviceDetector(QObject):
         self.found: dict[str, dict] = {}  # port → hello
         self._seen: set[str] = set()
         self.busy: set[str] = set()       # ports a dialog currently has open
+        self._fails: dict[str, int] = {}  # consecutive failed probes per port
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.scan)
         self._timer.start(2000)
+
+    def mark_seen(self, port: str) -> None:
+        """A dialog already handled this port (e.g. just flashed it); don't treat it as a new plug-in."""
+        self._seen.add(port)
+        self._fails.pop(port, None)
 
     def scan(self) -> None:
         ports = set(serial_link.candidate_ports())
@@ -113,6 +121,7 @@ class DeviceDetector(QObject):
         if gone:
             for p in gone:
                 self.found.pop(p, None)
+                self._fails.pop(p, None)
             self._seen -= gone
             self.ports_changed.emit()
         for port in ports - self._seen - self.busy:
@@ -126,13 +135,18 @@ class DeviceDetector(QObject):
             return hello
 
         def ok(hello):
+            self._fails.pop(port, None)
             self.found[port] = hello
             self.ports_changed.emit()
             self.detected.emit(port, hello)
 
         def fail(_msg):
-            # Not our firmware (or still booting). Forget it so it's re-probed if replugged.
-            QTimer.singleShot(5000, lambda: self._seen.discard(port) if port not in self.found else None)
+            # Not our firmware, or still booting: re-probe once. Two failures in a row → report it.
+            n = self._fails[port] = self._fails.get(port, 0) + 1
+            if n == 2:
+                self.unknown.emit(port)
+            if n < 2:
+                QTimer.singleShot(5000, lambda: self._seen.discard(port) if port not in self.found else None)
         run_async(work, ok, fail)
 
 
@@ -238,6 +252,177 @@ class SettingsDialog(QDialog):
         self.ctl.save_settings(self.recipients.text(), self.sender.text(), self._password_value(),
                                self.keep_awake.isChecked())
         self.accept()
+
+
+class FlashDialog(QDialog):
+    """Installs the firmware bundled with the app onto a XIAO over USB (esptool in a child process)."""
+    installed = Signal(str, dict)          # port, hello from the freshly flashed device
+
+    def __init__(self, detector: DeviceDetector, port: str, current_version: int | None, parent=None):
+        super().__init__(parent)
+        self.detector, self.port = detector, port
+        self.bundle = firmware_bundle.load_bundle()
+        self.fresh = current_version is None   # not running our firmware → wipe the board first
+        self.proc: QProcess | None = None
+        self.parser: firmware_bundle.ProgressParser | None = None
+        self._output: list[str] = []
+        self.setWindowTitle("Install firmware")
+        self.setMinimumWidth(520)
+
+        if self.fresh:
+            what = ("This installs the Sump Pump Monitor software on the board connected to "
+                    f"<b>{port}</b>.<br><br><b>Anything currently on that board will be erased.</b> "
+                    "Only continue if this is the XIAO ESP32-S3 you want to use as a sump pump monitor.")
+        else:
+            new = self.bundle.version if self.bundle else "?"
+            change = (f"reinstalls firmware version {new} on" if current_version == new else
+                      f"updates firmware version {current_version} to version {new} on")
+            what = (f"This {change} the sump monitor on <b>{port}</b>.<br>"
+                    "Its WiFi settings and pairing are kept.")
+        intro = QLabel(what + "<br><br>Keep the device plugged in until this finishes (about 30 seconds).")
+        intro.setWordWrap(True)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.status = QLabel("Ready.")
+        self.status.setWordWrap(True)
+        self.details = QPlainTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setVisible(False)
+        self.details.setMinimumHeight(160)
+        self.details.setFont(QFont("Menlo" if sys.platform == "darwin" else "Consolas"))
+        show = QCheckBox("Show details")
+        show.toggled.connect(self.details.setVisible)
+
+        self.buttons = QDialogButtonBox()
+        self.start_btn = self.buttons.addButton("Install" if self.fresh else "Update",
+                                                QDialogButtonBox.ButtonRole.AcceptRole)
+        self.close_btn = self.buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        self.start_btn.clicked.connect(self._start)
+        self.close_btn.clicked.connect(self.reject)
+        if self.bundle is None:
+            self.start_btn.setEnabled(False)
+            self.status.setText("❌ This copy of the app doesn't include firmware files.")
+
+        lay = QVBoxLayout(self)
+        lay.addWidget(intro)
+        lay.addWidget(self.bar)
+        lay.addWidget(self.status)
+        lay.addWidget(show)
+        lay.addWidget(self.details)
+        lay.addWidget(self.buttons)
+
+    def _start(self):
+        assert self.bundle
+        self.detector.busy.add(self.port)
+        self.start_btn.setEnabled(False)
+        self.close_btn.setEnabled(False)
+        self.parser = firmware_bundle.ProgressParser(self.bundle)
+        self._output.clear()
+        self.details.clear()
+        self.bar.setValue(0)
+        self.status.setText(self.parser.status)
+        cmd = firmware_bundle.self_command() + ["--esptool"] + \
+            firmware_bundle.esptool_args(self.bundle, self.port, erase_all=self.fresh)
+        self.proc = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONUNBUFFERED", "1")
+        self.proc.setProcessEnvironment(env)
+        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self._read)
+        self.proc.finished.connect(self._finished)
+        self.proc.errorOccurred.connect(lambda _e: self._finished(-1, None))
+        self.proc.start(cmd[0], cmd[1:])
+
+    def _read(self):
+        data = bytes(self.proc.readAllStandardOutput()).decode(errors="replace")
+        for line in data.replace("\r", "\n").splitlines():
+            if not line.strip():
+                continue
+            self._output.append(line)
+            if not line.lstrip().startswith("Writing at"):     # keep the details pane readable
+                self.details.appendPlainText(line)
+            self.parser.feed(line)
+        self.bar.setValue(int(self.parser.percent))
+        if self.parser.status:
+            self.status.setText(self.parser.status)
+
+    def _finished(self, code, _status=None):
+        if self.proc is None:
+            return
+        self.proc = None
+        if code != 0:
+            self.detector.busy.discard(self.port)
+            self.status.setText("❌ " + self._explain_failure())
+            self.start_btn.setText("Try again")
+            self.start_btn.setEnabled(True)
+            self.close_btn.setEnabled(True)
+            return
+        self.bar.setValue(100)
+        self.status.setText("Installed. Waiting for the device to restart…")
+        QTimer.singleShot(2500, self._confirm)
+
+    def _explain_failure(self) -> str:
+        out = "\n".join(self._output[-40:]).lower()
+        if "resource busy" in out or "could not open port" in out or "permission denied" in out:
+            return ("The device is in use by another program (for example a serial monitor). Close it, "
+                    "then try again.")
+        if "failed to connect" in out or "no serial data received" in out or "wrong boot mode" in out:
+            return ("Could not start the installer on the board. Unplug the XIAO, hold its small "
+                    "“B” (BOOT) button while plugging it back in, release the button, then click "
+                    "Try again.")
+        if "chip" in out and "esp32-s3" not in out and "not" in out:
+            return "This board isn't an ESP32-S3. The sump monitor needs a Seeed XIAO ESP32-S3."
+        last = next((ln for ln in reversed(self._output) if ln.strip()), "unknown error")
+        return f"Installation failed: {last.strip()}"
+
+    def _confirm(self, attempt: int = 0):
+        want = self.bundle.version
+
+        def probe():
+            for port in [self.port] + [p for p in serial_link.candidate_ports() if p != self.port]:
+                try:
+                    link, hello = serial_link.open_device(port)
+                    link.close()
+                    return port, hello
+                except Exception:  # noqa: BLE001 — still restarting, try the next port / attempt
+                    continue
+            raise RuntimeError("no response")
+
+        def ok(res):
+            port, hello = res
+            self.detector.busy.discard(self.port)
+            self.detector.mark_seen(port)
+            self.detector.found[port] = hello
+            self.close_btn.setEnabled(True)
+            self.close_btn.setText("Close")
+            if hello.get("ver") == want:
+                self.status.setText(f"✅ Sump monitor firmware version {want} is installed and running.")
+                self.installed.emit(port, hello)
+            else:
+                self.status.setText(f"⚠ The device restarted but reports version {hello.get('ver')}.")
+
+        def fail(_msg):
+            if attempt < 4:
+                QTimer.singleShot(2000, lambda: self._confirm(attempt + 1))
+                return
+            self.detector.busy.discard(self.port)
+            self.close_btn.setEnabled(True)
+            self.close_btn.setText("Close")
+            self.status.setText("Installed, but the device didn't answer afterwards. Unplug it and plug it "
+                                "back in.")
+        run_async(probe, ok, fail)
+
+    def reject(self):
+        if self.proc is not None:
+            return                       # never interrupt a flash in progress
+        self.detector.busy.discard(self.port)
+        super().reject()
+
+    def closeEvent(self, event):
+        if self.proc is not None:
+            event.ignore()
+            return
+        super().closeEvent(event)
 
 
 class CloudSetupDialog(QDialog):
@@ -619,6 +804,9 @@ class MainWindow(QMainWindow):
         self.sim_btn.clicked.connect(self._simulate)
         self.cfg_btn = QPushButton("Configure device…")
         self.cfg_btn.clicked.connect(self._configure_clicked)
+        fw_btn = QPushButton("Install firmware…")
+        fw_btn.setToolTip("Install or update the sump monitor software on a XIAO connected by USB")
+        fw_btn.clicked.connect(self._install_firmware_clicked)
         cloud_btn = QPushButton("Cloud alerts…")
         cloud_btn.setToolTip("Alerts that still work when the house loses power or internet")
         cloud_btn.clicked.connect(lambda: CloudSetupDialog(ctl, self).exec())
@@ -628,6 +816,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.arm_btn)
         top.addWidget(self.summary, 1)
         top.addWidget(self.sim_btn)
+        top.addWidget(fw_btn)
         top.addWidget(self.cfg_btn)
         top.addWidget(cloud_btn)
         top.addWidget(settings_btn)
@@ -708,6 +897,7 @@ class MainWindow(QMainWindow):
         # -- USB detection
         self.detector = DeviceDetector(self)
         self.detector.detected.connect(self._device_plugged)
+        self.detector.unknown.connect(self._unknown_board)
 
         # -- controller signals
         ctl.log.add_listener(self._log_line_threadsafe)
@@ -851,7 +1041,60 @@ class MainWindow(QMainWindow):
                                 "pairing key? You can pair it again over USB.") == QMessageBox.StandardButton.Yes:
             self.ctl.forget_device(mac)
 
-    def _device_plugged(self, port: str, hello: dict):
+    def _flash(self, port: str, current_version: int | None) -> None:
+        dlg = FlashDialog(self.detector, port, current_version, self)
+        update = current_version is not None
+        dlg.installed.connect(lambda p, h: QTimer.singleShot(0, lambda: self._device_plugged(p, h, quiet=update)))
+        dlg.exec()
+
+    def _unknown_board(self, port: str):
+        self.bring_to_front()
+        if QMessageBox.question(
+                self, "ESP32 board connected",
+                f"An ESP32 board was connected ({port}), but it isn't running the sump monitor software.\n\n"
+                "If this is the XIAO ESP32-S3 for your sump pump, install the software on it now? "
+                "Anything currently on the board will be erased.") == QMessageBox.StandardButton.Yes:
+            self._flash(port, None)
+
+    def _install_firmware_clicked(self):
+        ports = serial_link.candidate_ports()
+        if not ports:
+            QMessageBox.information(self, "Install firmware",
+                                    "No ESP32 board found on USB.\n\nPlug the XIAO ESP32-S3 into this computer "
+                                    "with a USB data cable (some cables are charge-only), then try again.")
+            return
+        found = self.detector.found
+        labels = [f"{p} — sump monitor v{found[p].get('ver')} ({found[p]['mac']})" if p in found
+                  else f"{p} — other or no software" for p in ports]
+        if len(ports) == 1:
+            idx = 0
+        else:
+            choice, ok = QInputDialog.getItem(self, "Install firmware", "Which board?", labels, 0, False)
+            if not ok:
+                return
+            idx = labels.index(choice)
+        port = ports[idx]
+        self._flash(port, found[port].get("ver") if port in found else None)
+
+    def _needs_update(self, port: str, hello: dict) -> bool:
+        """Offer a firmware update if the device is older than the bundled firmware. True = stop here."""
+        bundle = firmware_bundle.load_bundle()
+        ver = hello.get("ver", 0)
+        if not bundle or ver >= bundle.version:
+            return False
+        self.bring_to_front()
+        if QMessageBox.question(
+                self, "Firmware update",
+                f"The sump monitor on {port} has firmware version {ver}. This app includes version "
+                f"{bundle.version}, which is needed to change its settings and for cloud backup alerts.\n\n"
+                "Update it now? Its WiFi settings and pairing are kept.") == QMessageBox.StandardButton.Yes:
+            self._flash(port, ver)
+        return True
+
+    def _device_plugged(self, port: str, hello: dict, quiet: bool = False):
+        """quiet: just updated firmware; only prompt if something still needs doing."""
+        if self._needs_update(port, hello):
+            return
         mac = hello["mac"]
         paired = mac in self.ctl.cfg.devices
         configured = hello.get("configured")
@@ -865,6 +1108,8 @@ class MainWindow(QMainWindow):
                         "This takes a few seconds.") == QMessageBox.StandardButton.Yes:
                     self._enable_cloud_on(port, mac)
                 return
+        if quiet and paired and configured and mac not in self.ctl.needs_repair:
+            return
         if paired and configured:
             text = (f"Sump monitor device {mac} (“{self.ctl.cfg.devices[mac].name}”) is connected by USB."
                     "\n\nIt is already configured and paired. Change its settings?")
@@ -929,6 +1174,8 @@ class MainWindow(QMainWindow):
         self._open_configure(port, found[port])
 
     def _open_configure(self, port: str, hello: dict):
+        if self._needs_update(port, hello):
+            return
         ConfigureDeviceDialog(self.ctl, self.detector, port, hello, self).exec()
 
     def _popup(self, title: str, text: str, is_lost: bool):

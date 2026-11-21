@@ -67,8 +67,24 @@ README.md
 
 ## 1. Flash the firmware onto the XIAO
 
-You only do this once per XIAO. You need the computer for this step but not afterwards, so any computer
-will do.
+You only do this once per XIAO.
+
+### Easiest: from the app (no developer tools needed)
+
+The desktop app includes the firmware. Install and open the app first
+([step 2](#2-install-and-run-the-desktop-app)), then plug the XIAO into the computer with a USB data
+cable:
+
+- **New XIAO, or one running other software:** the app says *"An ESP32 board was connected… install the
+  software on it now?"*. Click **Yes**, then **Install**. Everything already on that board is erased.
+- **XIAO running an older sump monitor version:** the app offers to **update** it. Its WiFi settings,
+  pairing and cloud alert setup are kept.
+- **Any time:** click **Install firmware…** in the main window.
+
+It takes about 30 seconds. When it finishes, the app goes straight on to the setup for that device.
+
+If installation fails with "Could not start the installer on the board", unplug the XIAO, **hold the tiny
+`B` (BOOT) button** while plugging it back in, release it, and click **Try again**.
 
 ### Option A: PlatformIO (macOS or Windows)
 
@@ -452,6 +468,11 @@ SUMPMON_PROFILE=test .venv/bin/python tools/fake_device.py --reboot   # resume a
 
 On Windows, set the profile with `set SUMPMON_PROFILE=test` first, then run the same commands with
 `.venv\Scripts\python`.
+
+**After changing the firmware:** run `cd app && .venv/bin/python tools/update_firmware_bundle.py`. It
+builds the firmware with PlatformIO and copies the images into `app/sump_monitor/firmware/`, which the
+app installs from. Raise `SUMPMON_FW_VERSION` in `firmware/src/config.h` so devices on older versions are
+offered the update.
 
 **Unit tests:** `cd app && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest`
 

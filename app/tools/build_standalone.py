@@ -6,6 +6,7 @@
 macOS  -> dist/Sump Pump Monitor.app
 Windows-> dist/Sump Pump Monitor/Sump Pump Monitor.exe
 """
+import os
 import plistlib
 import shutil
 import subprocess
@@ -25,6 +26,8 @@ args = [
     "--icon", str(icon),
     "--osx-bundle-identifier", "com.sumpmonitor.app",
     "--collect-data", "certifi",
+    "--collect-all", "esptool",                       # flasher stubs + chip definitions
+    "--add-data", f"{APP / 'sump_monitor' / 'firmware'}{os.pathsep}sump_monitor/firmware",
     "--distpath", str(APP / "dist"), "--workpath", str(APP / "build"), "--specpath", str(APP / "build"),
     str(APP / "run_app.py"),
 ]

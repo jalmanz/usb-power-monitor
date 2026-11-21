@@ -2,7 +2,7 @@
 
 // ---- Protocol constants (must match app/sump_monitor/protocol.py) ----
 #define SUMPMON_FW_NAME        "sumpmon"
-#define SUMPMON_FW_VERSION     1
+#define SUMPMON_FW_VERSION     2
 #define SUMPMON_PROTO_VERSION  1
 #define SUMPMON_UDP_PORT       47268
 

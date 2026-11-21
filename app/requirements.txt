@@ -4,3 +4,4 @@ pyserial>=3.5
 keyring>=24
 platformdirs>=4
 certifi>=2024.2.2
+esptool>=5.0

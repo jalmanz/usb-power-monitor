@@ -254,3 +254,40 @@ def test_configure_detects_mismatch(field, label):
     with pytest.raises(serial_link.DeviceError, match=label):
         serial_link.configure(FakeLink(corrupt=field), ssid="Home", password="hunter22", name="Basement",
                               interval_s=10, threshold_s=90, key=KEY)
+
+
+# ------------------------------------------------------------------ firmware bundle
+
+from sump_monitor import firmware_bundle  # noqa: E402
+
+
+def test_bundle_present_and_preserves_nvs():
+    b = firmware_bundle.load_bundle()
+    assert b is not None and b.chip == "esp32s3" and b.version >= 2
+    offsets = {name.name: int(off, 16) for off, name in b.files}
+    assert offsets == {"bootloader.bin": 0x0, "partitions.bin": 0x8000, "boot_app0.bin": 0xE000,
+                       "firmware.bin": 0x10000}
+    # Nothing may be written into NVS (0x9000-0xDFFF): settings must survive an update.
+    for off, path in b.files:
+        start, end = int(off, 16), int(off, 16) + path.stat().st_size
+        assert end <= 0x9000 or start >= 0xE000, path.name
+
+
+def test_esptool_args():
+    b = firmware_bundle.load_bundle()
+    a = firmware_bundle.esptool_args(b, "/dev/cu.test")
+    assert a[:4] == ["--chip", "esp32s3", "--port", "/dev/cu.test"] and "usb-reset" in a
+    assert "--erase-all" not in a
+    assert "--erase-all" in firmware_bundle.esptool_args(b, "/dev/cu.test", erase_all=True)
+
+
+def test_progress_parser():
+    pp = firmware_bundle.ProgressParser(firmware_bundle.load_bundle())
+    for line in ["Connecting...", "Writing at 0x00004e10 ━━━ 100.0% 12.71kB/12.71kB",
+                 "Wrote 19984 bytes (13011 compressed) at 0x00000000", "Hash of data verified.",
+                 "Wrote 3072 bytes", "Wrote 8192 bytes", "Writing at 0x0001bfac ╸ 50.0% 16.00kB/650.08kB"]:
+        pp.feed(line)
+    assert 45 < pp.percent < 55 and "part 4 of 4" in pp.status
+    pp.feed("Wrote 1027312 bytes")
+    pp.feed("Hard resetting via RTS pin...")
+    assert pp.percent == 100

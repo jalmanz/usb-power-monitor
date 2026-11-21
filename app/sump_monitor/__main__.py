@@ -23,7 +23,24 @@ class _QuitWatcher(QObject):
         return False
 
 
+def run_esptool(args: list[str]) -> int:
+    """Child-process mode used by the firmware installer (see firmware_bundle.py)."""
+    sys.stdout.reconfigure(line_buffering=True)
+    sys.stderr.reconfigure(line_buffering=True)
+    import esptool
+    try:
+        esptool.main(args)
+    except SystemExit as e:
+        return e.code if isinstance(e.code, int) else 1
+    except Exception as e:  # noqa: BLE001 — report any esptool failure to the parent
+        print(f"A fatal error occurred: {e}", flush=True)
+        return 2
+    return 0
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--esptool":
+        return run_esptool(sys.argv[2:])
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_DISPLAY_NAME)
