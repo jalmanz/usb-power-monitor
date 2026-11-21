@@ -1,20 +1,59 @@
 """Build a double-clickable app with PyInstaller (run on the OS you are building for).
 
-    python tools/build_standalone.py
+    python tools/build_standalone.py            # build only
+    python tools/build_standalone.py --install  # macOS: also copy to /Applications
+
 macOS  -> dist/Sump Pump Monitor.app
 Windows-> dist/Sump Pump Monitor/Sump Pump Monitor.exe
 """
+import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
+NAME = "Sump Pump Monitor"
+sys.path.insert(0, str(APP))
+from sump_monitor import __version__  # noqa: E402
+
+icon = APP / "assets" / ("icon.icns" if sys.platform == "darwin" else "icon.ico")
 args = [
-    sys.executable, "-m", "PyInstaller", "--noconfirm", "--windowed",
-    "--name", "Sump Pump Monitor",
+    sys.executable, "-m", "PyInstaller", "--noconfirm", "--windowed", "--clean",
+    "--name", NAME,
+    "--icon", str(icon),
     "--osx-bundle-identifier", "com.sumpmonitor.app",
     "--collect-data", "certifi",
     "--distpath", str(APP / "dist"), "--workpath", str(APP / "build"), "--specpath", str(APP / "build"),
     str(APP / "run_app.py"),
 ]
-sys.exit(subprocess.call(args, cwd=APP))
+if subprocess.call(args, cwd=APP):
+    sys.exit("PyInstaller failed")
+
+if sys.platform == "darwin":
+    bundle = APP / "dist" / f"{NAME}.app"
+    plist_path = bundle / "Contents" / "Info.plist"
+    plist = plistlib.loads(plist_path.read_bytes())
+    plist.update({
+        "CFBundleShortVersionString": __version__,
+        "CFBundleVersion": __version__,
+        "NSHumanReadableCopyright": "",
+        # Shown in the macOS "find devices on your local network" prompt (macOS 15+).
+        "NSLocalNetworkUsageDescription":
+            "Sump Pump Monitor listens for heartbeats from your sump pump monitor device on your home network.",
+        "LSMinimumSystemVersion": "12.0",
+        "NSHighResolutionCapable": True,
+    })
+    plist_path.write_bytes(plistlib.dumps(plist))
+    # Info.plist changed, so re-apply the ad-hoc signature.
+    subprocess.check_call(["codesign", "--force", "--deep", "--sign", "-", str(bundle)])
+    print(f"Built {bundle}")
+
+    if "--install" in sys.argv:
+        dest = Path("/Applications") / bundle.name
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(bundle, dest, symlinks=True)
+        print(f"Installed {dest}")
+else:
+    print(f"Built {APP / 'dist' / NAME / (NAME + '.exe')}")
