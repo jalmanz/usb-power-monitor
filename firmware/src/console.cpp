@@ -7,12 +7,22 @@
 #include "settings.h"
 #include "crypto.h"
 #include "device.h"
+#include "cloud.h"
 
 static char   s_line[1024];
 static size_t s_len = 0;
 static bool   s_overflow = false;
+static SemaphoreHandle_t s_outLock;   // log lines (any task) must not split JSON replies
+
+static void writeLine(const char* prefix, const char* text) {
+    xSemaphoreTake(s_outLock, portMAX_DELAY);
+    Serial.print(prefix);
+    Serial.println(text);
+    xSemaphoreGive(s_outLock);
+}
 
 void consoleBegin() {
+    s_outLock = xSemaphoreCreateMutex();
 #if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
     // Never block when no USB host is attached (the sump controller port is power-only).
     Serial.setTxTimeoutMs(0);
@@ -26,14 +36,14 @@ void consoleLog(const char* fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    Serial.print("# ");
-    Serial.println(buf);
+    writeLine("# ", buf);
 }
 
 static void reply(JsonDocument& resp, const JsonDocument& req) {
     if (req["id"].is<int>()) resp["id"] = req["id"].as<int>();
-    serializeJson(resp, Serial);
-    Serial.println();
+    String out;
+    serializeJson(resp, out);
+    writeLine("", out.c_str());
 }
 
 static void replyError(const JsonDocument& req, const char* err) {
@@ -54,6 +64,7 @@ static void cmdHello(const JsonDocument& req) {
     JsonDocument r;
     fillIdentity(r);
     r["configured"] = settingsConfigured();
+    r["ping_fp"]    = fingerprint((const uint8_t*)g_settings.pingUrl.c_str(), g_settings.pingUrl.length());
     reply(r, req);
 }
 
@@ -74,6 +85,14 @@ static void cmdGet(const JsonDocument& req) {
     r["boot"]     = deviceBootCount();
     r["up"]       = deviceUptimeMs();
     r["sent"]     = heartbeatsSent();
+    r["ping_set"] = g_settings.pingUrl.length() > 0;
+    r["ping_fp"]  = fingerprint((const uint8_t*)g_settings.pingUrl.c_str(), g_settings.pingUrl.length());
+    CloudStatus cs = cloudStatus();
+    if (cs.everPinged) {
+        r["cloud_ok"]   = cs.lastOk;
+        r["cloud_code"] = cs.lastHttpCode;
+        r["cloud_age"]  = cs.lastPingAgeS;
+    }
     reply(r, req);
 }
 
@@ -119,6 +138,13 @@ static void cmdSet(const JsonDocument& req) {
         if (v < MIN_THRESHOLD_S || v > MAX_THRESHOLD_S) return replyError(req, "thr out of range (10-3600)");
         next.thresholdS = (uint16_t)v;
     }
+    if (req["ping"].is<const char*>()) {
+        const char* v = req["ping"];
+        size_t n = strlen(v);
+        if (n > MAX_PING_URL_LEN || (n && strncmp(v, "https://", 8) != 0) || !printableAscii(v))
+            return replyError(req, "ping must be empty or an https:// URL up to 200 characters");
+        next.pingUrl = v;
+    }
     if (req["key"].is<const char*>()) {
         if (!fromHex(req["key"], next.key, PAIRING_KEY_LEN)) return replyError(req, "key must be 64 hex characters");
         next.hasKey = true;
@@ -130,11 +156,13 @@ static void cmdSet(const JsonDocument& req) {
     JsonDocument r;
     r["ok"] = true;
     reply(r, req);
+    cloudSetUrl(g_settings.pingUrl);
     if (wifiChanged) requestWifiRestart();
 }
 
 static void cmdReset(const JsonDocument& req) {
     settingsErase();
+    cloudSetUrl("");
     JsonDocument r;
     r["ok"] = true;
     reply(r, req);

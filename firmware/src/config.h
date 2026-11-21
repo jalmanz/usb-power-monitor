@@ -20,6 +20,11 @@
 #define MAX_SSID_LEN           32
 #define MAX_PASS_LEN           63
 #define PAIRING_KEY_LEN        32
+#define MAX_PING_URL_LEN       200
+
+// ---- Cloud check-in (healthchecks.io-style dead man's switch) ----
+#define CLOUD_PING_INTERVAL_MS 60000UL
+#define CLOUD_HTTP_TIMEOUT_MS  15000
 
 // ---- WiFi recovery ----
 #define WIFI_RETRY_MIN_MS      15000UL

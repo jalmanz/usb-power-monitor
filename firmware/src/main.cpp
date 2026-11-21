@@ -17,6 +17,7 @@
 #include "crypto.h"
 #include "console.h"
 #include "device.h"
+#include "cloud.h"
 
 static char     s_mac[18];
 static uint32_t s_bootCount = 0;
@@ -179,7 +180,9 @@ void setup() {
     digitalWrite(STATUS_LED_PIN, STATUS_LED_OFF);
     consoleBegin();
 
+    cloudBegin();
     settingsLoad();
+    cloudSetUrl(g_settings.pingUrl);
     s_bootCount = settingsBumpBootCount();
 
     uint8_t mac[6];

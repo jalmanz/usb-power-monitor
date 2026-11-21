@@ -6,6 +6,7 @@ struct Settings {
     String   ssid;
     String   pass;
     String   name;
+    String   pingUrl;      // cloud check-in URL (e.g. https://hc-ping.com/<uuid>), empty = off
     uint16_t intervalS;
     uint16_t thresholdS;
     uint8_t  key[PAIRING_KEY_LEN];

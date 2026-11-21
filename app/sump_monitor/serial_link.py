@@ -110,9 +110,11 @@ def open_device(port: str, attempts: int = 3) -> tuple[DeviceLink, dict]:
 
 
 def configure(link: DeviceLink, *, ssid: str, password: str | None, name: str,
-              interval_s: int, threshold_s: int, key: bytes) -> dict:
-    """Write settings, then read them back and verify. password=None keeps the device's current one."""
-    fields = {"ssid": ssid, "name": name, "int": interval_s, "thr": threshold_s, "key": key.hex()}
+              interval_s: int, threshold_s: int, key: bytes, ping_url: str = "") -> dict:
+    """Write settings, then read them back and verify. password=None keeps the device's current one.
+    ping_url is the cloud check-in URL ("" turns cloud check-in off on the device)."""
+    fields = {"ssid": ssid, "name": name, "int": interval_s, "thr": threshold_s, "key": key.hex(),
+              "ping": ping_url}
     if password is not None:
         fields["pass"] = password
     link.command("set", timeout=5, **fields)
@@ -131,6 +133,8 @@ def configure(link: DeviceLink, *, ssid: str, password: str | None, name: str,
         mismatches.append("pairing key")
     if password is not None and info.get("pass_fp") != fingerprint(password.encode()):
         mismatches.append("WiFi password")
+    if info.get("ping_fp") != fingerprint(ping_url.encode()):
+        mismatches.append("cloud check-in address")
     if mismatches:
         raise DeviceError("read-back did not match for: " + ", ".join(mismatches))
     return info
@@ -142,4 +146,13 @@ def wait_for_wifi(link: DeviceLink, timeout: float = 30.0, cancelled=lambda: Fal
     while info.get("wifi") != "connected" and time.monotonic() < deadline and not cancelled():
         time.sleep(1)
         info = link.get()
+    return info
+
+
+def set_ping_url(link: DeviceLink, ping_url: str) -> dict:
+    """Update only the cloud check-in URL, then verify it by read-back."""
+    link.command("set", timeout=5, ping=ping_url)
+    info = link.get()
+    if info.get("ping_fp") != fingerprint(ping_url.encode()):
+        raise DeviceError("read-back did not match for: cloud check-in address")
     return info

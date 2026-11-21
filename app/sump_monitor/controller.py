@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import socket
+import threading
 from dataclasses import replace
 from datetime import datetime, timedelta
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import config, protocol
+from . import cloud, config, protocol
 from .config import AppConfig, DeviceConfig
 from .emailer import EmailQueue, SmtpSettings, smtp_send
 from .eventlog import EventLog
@@ -24,6 +25,7 @@ class _Bridge(QObject):
     datagram = Signal(bytes, str)
     email_result = Signal(bool, str)
     listener_error = Signal(str)
+    cloud_result = Signal(object)         # {mac: sync_device() result}
 
 
 class Controller(QObject):
@@ -33,6 +35,7 @@ class Controller(QObject):
     notify = Signal(str, str)             # title, text → desktop notification
     status = Signal(str)
     simulation_running = Signal(bool)
+    cloud_changed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -52,11 +55,16 @@ class Controller(QObject):
                 self._keys[mac] = key
             self.monitor.add_device(mac, d.name, d.threshold_s, (d.last_boot, d.last_seq))
         self._smtp_password = config.get_smtp_password(self.cfg.smtp_sender) or ""
+        self.cloud_key: str | None = config.get_cloud_key() if self.cfg.cloud_enabled else None
+        self.cloud_state: dict[str, dict] = {}       # mac → last sync_device() result
+        self._cloud_busy = False
+        self._cloud_again = False
 
         self._bridge = _Bridge()
         self._bridge.datagram.connect(self._on_datagram)
         self._bridge.email_result.connect(self._on_email_result)
         self._bridge.listener_error.connect(self.status.emit)
+        self._bridge.cloud_result.connect(self._on_cloud_result)
 
         self.emails = EmailQueue(config.email_queue_path(), self.smtp_settings,
                                  self._bridge.email_result.emit)
@@ -66,6 +74,8 @@ class Controller(QObject):
         self._tick_timer.timeout.connect(self._tick)
         self._persist_timer = QTimer(self)
         self._persist_timer.timeout.connect(self._persist_counters)
+        self._cloud_timer = QTimer(self)
+        self._cloud_timer.timeout.connect(self.cloud_sync)
 
     # ------------------------------------------------------------ lifecycle
 
@@ -80,6 +90,8 @@ class Controller(QObject):
         self.emails.start()
         self._tick_timer.start(1000)
         self._persist_timer.start(60_000)
+        self._cloud_timer.start(60_000)
+        self.cloud_sync()
         if self.cfg.armed:
             self.log.write("STARTED", f"Monitor started (armed), watching {len(self.cfg.devices)} device(s)")
         if self.emails.pending():
@@ -153,6 +165,7 @@ class Controller(QObject):
                        "Monitoring armed: alerts enabled" if armed else
                        "Monitoring disarmed: no logging or alerts until re-armed")
         self.armed_changed.emit(armed)
+        self.cloud_sync()                # pause/resume the cloud checks to match
         if armed:
             # Anything already down while disarmed gets alerted now rather than silently ignored.
             now, wall = self.monitor.clock(), self.monitor.wall()
@@ -228,12 +241,19 @@ class Controller(QObject):
 
     # ------------------------------------------------------------ devices
 
-    def pair_device(self, mac: str, name: str, interval_s: int, threshold_s: int, key: bytes) -> None:
+    def pair_device(self, mac: str, name: str, interval_s: int, threshold_s: int, key: bytes,
+                    cloud_result: dict | None = None) -> None:
         config.set_pairing_key(mac, key)
         self._keys[mac] = key
+        cr = cloud_result or {}
         self.cfg.devices[mac] = DeviceConfig(mac=mac, name=name, threshold_s=threshold_s,
                                              interval_s=interval_s,
-                                             paired_at=datetime.now().isoformat(timespec="seconds"))
+                                             paired_at=datetime.now().isoformat(timespec="seconds"),
+                                             cloud_uuid=cr.get("uuid", ""),
+                                             cloud_ping_url=cr.get("ping_url", ""),
+                                             cloud_on_device=bool(cr.get("ping_url")))
+        if cr:
+            self.cloud_state[mac] = cr
         config.save(self.cfg)
         self.monitor.add_device(mac, name, threshold_s, (0, -1))   # new key → new counter history
         self.unpaired.pop(mac, None)
@@ -252,6 +272,7 @@ class Controller(QObject):
         if st:
             st.name, st.threshold_s = name, threshold_s
         self.devices_changed.emit()
+        self.cloud_sync()                # rename / new grace period on the cloud check
 
     def forget_device(self, mac: str) -> None:
         d = self.cfg.devices.pop(mac, None)
@@ -260,6 +281,9 @@ class Controller(QObject):
         config.save(self.cfg)
         config.delete_pairing_key(mac)
         self._keys.pop(mac, None)
+        self.cloud_state.pop(mac, None)
+        if d.cloud_uuid and self.cloud_key:
+            self._cloud_delete([d.cloud_uuid])
         self.monitor.remove_device(mac)
         if self.cfg.armed:
             self.log.write("DEVICE REMOVED", f"Forgot “{d.name}” ({mac})")
@@ -268,3 +292,107 @@ class Controller(QObject):
     def is_lost(self, mac: str) -> bool:
         st = self.monitor.devices.get(mac)
         return bool(st and st.state == LOST)
+
+    # ------------------------------------------------------------ cloud check-in (healthchecks.io)
+
+    def cloud_enabled(self) -> bool:
+        return bool(self.cfg.cloud_enabled and self.cloud_key)
+
+    @staticmethod
+    def cloud_test_key(api_key: str) -> list[dict]:
+        """Blocking; run off the UI thread. Validates the key, returns the project's integrations."""
+        return cloud.Healthchecks(api_key).list_channels()
+
+    def cloud_connect(self, api_key: str) -> None:
+        config.set_cloud_key(api_key)
+        self.cloud_key = api_key
+        self.cfg.cloud_enabled = True
+        config.save(self.cfg)
+        if self.cfg.armed:
+            self.log.write("CLOUD", "Cloud check-in alerts connected (healthchecks.io)")
+        self.cloud_changed.emit()
+        self.cloud_sync()
+
+    def cloud_disconnect(self) -> None:
+        uuids = [d.cloud_uuid for d in self.cfg.devices.values() if d.cloud_uuid]
+        if uuids and self.cloud_key:
+            self._cloud_delete(uuids)
+        for d in self.cfg.devices.values():
+            d.cloud_uuid, d.cloud_ping_url, d.cloud_on_device = "", "", False
+        self.cfg.cloud_enabled = False
+        self.cloud_key = None
+        self.cloud_state.clear()
+        config.save(self.cfg)
+        config.delete_cloud_key()
+        if self.cfg.armed:
+            self.log.write("CLOUD", "Cloud check-in alerts turned off")
+        self.cloud_changed.emit()
+        self.devices_changed.emit()
+
+    def cloud_prepare(self, mac: str, name: str, threshold_s: int) -> dict:
+        """Blocking; run off the UI thread. Ensures a check exists for a device being configured."""
+        if not self.cloud_enabled():
+            return {}
+        d = self.cfg.devices.get(mac)
+        return cloud.sync_device(cloud.Healthchecks(self.cloud_key), name, threshold_s,
+                                 d.cloud_uuid if d else "", self.cfg.armed)
+
+    def cloud_mark_on_device(self, mac: str, result: dict) -> None:
+        d = self.cfg.devices.get(mac)
+        if not d or "ping_url" not in result:
+            return
+        d.cloud_uuid, d.cloud_ping_url, d.cloud_on_device = result["uuid"], result["ping_url"], True
+        self.cloud_state[mac] = result
+        config.save(self.cfg)
+        if self.cfg.armed:
+            self.log.write("CLOUD", f"Cloud check-in enabled on \u201c{d.name}\u201d ({mac})")
+        self.devices_changed.emit()
+
+    def cloud_sync(self) -> None:
+        """Create/update/pause checks to match settings and refresh their status (background)."""
+        if not self.cloud_enabled() or not self.cfg.devices:
+            return
+        if self._cloud_busy:
+            self._cloud_again = True
+            return
+        self._cloud_busy = True
+        jobs = [(mac, d.name, d.threshold_s, d.cloud_uuid) for mac, d in self.cfg.devices.items()]
+        key, armed = self.cloud_key, self.cfg.armed
+
+        def work():
+            hc = cloud.Healthchecks(key)
+            self._bridge.cloud_result.emit({mac: cloud.sync_device(hc, name, thr, uuid, armed)
+                                            for mac, name, thr, uuid in jobs})
+        threading.Thread(target=work, name="cloud-sync", daemon=True).start()
+
+    def _on_cloud_result(self, results: dict) -> None:
+        self._cloud_busy = False
+        changed = False
+        for mac, r in results.items():
+            d = self.cfg.devices.get(mac)
+            if d is None:
+                if r.get("created"):             # device was forgotten while syncing
+                    self._cloud_delete([r["uuid"]])
+                continue
+            if "uuid" in r and (r["uuid"] != d.cloud_uuid or r["ping_url"] != d.cloud_ping_url):
+                d.cloud_uuid, d.cloud_ping_url, d.cloud_on_device = r["uuid"], r["ping_url"], False
+                changed = True
+            self.cloud_state[mac] = r
+        if changed:
+            config.save(self.cfg)
+        self.devices_changed.emit()
+        if self._cloud_again:
+            self._cloud_again = False
+            self.cloud_sync()
+
+    def _cloud_delete(self, uuids: list[str]) -> None:
+        key = self.cloud_key
+
+        def work():
+            hc = cloud.Healthchecks(key)
+            for u in uuids:
+                try:
+                    hc.delete_check(u)
+                except cloud.CloudError:
+                    pass                         # best effort; the check can be deleted on the website
+        threading.Thread(target=work, name="cloud-delete", daemon=True).start()

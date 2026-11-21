@@ -219,12 +219,13 @@ class FakeLink:
     """Emulates firmware/src/console.cpp set/get semantics."""
 
     def __init__(self, corrupt=None):
-        self.s = {"ssid": "", "pass": "", "name": "Sump pump controller", "int": 10, "thr": 90, "key": b""}
+        self.s = {"ssid": "", "pass": "", "name": "Sump pump controller", "int": 10, "thr": 90, "key": b"",
+                  "ping": ""}
         self.corrupt = corrupt
 
     def command(self, cmd, timeout=3, **f):
         assert cmd == "set"
-        for k in ("ssid", "pass", "name", "int", "thr"):
+        for k in ("ssid", "pass", "name", "int", "thr", "ping"):
             if k in f:
                 self.s[k] = f[k]
         if "key" in f:
@@ -236,18 +237,19 @@ class FakeLink:
     def get(self):
         return {"ok": True, "mac": MAC, "ssid": self.s["ssid"], "name": self.s["name"], "int": self.s["int"],
                 "thr": self.s["thr"], "pass_fp": protocol.fingerprint(self.s["pass"].encode()),
+                "ping_fp": protocol.fingerprint(self.s["ping"].encode()),
                 "key_fp": protocol.fingerprint(self.s["key"]) if isinstance(self.s["key"], bytes) else "x"}
 
 
 def test_configure_verifies_readback():
     link = FakeLink()
     serial_link.configure(link, ssid="Home", password="hunter22", name="Basement", interval_s=10,
-                          threshold_s=90, key=KEY)
-    assert link.s["key"] == KEY
+                          threshold_s=90, key=KEY, ping_url="https://hc-ping.com/abc")
+    assert link.s["key"] == KEY and link.s["ping"] == "https://hc-ping.com/abc"
 
 
 @pytest.mark.parametrize("field,label", [("name", "device name"), ("key", "pairing key"),
-                                         ("pass", "WiFi password")])
+                                         ("pass", "WiFi password"), ("ping", "cloud check-in")])
 def test_configure_detects_mismatch(field, label):
     with pytest.raises(serial_link.DeviceError, match=label):
         serial_link.configure(FakeLink(corrupt=field), ssid="Home", password="hunter22", name="Basement",

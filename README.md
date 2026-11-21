@@ -17,9 +17,10 @@ shows a desktop notification, opens a popup, and emails you. You get a second al
                                                  └──────────────────────────────┘
 ```
 
-> **Important: read [Whole-house power outages](#whole-house-power-outages-and-why-you-want-a-ups)
-> below.** If the power goes out for the whole house, your computer and WiFi router go down too, unless
-> they're on a battery backup (UPS).
+> **Whole-house power outages:** when the power goes out for the whole house, your computer and WiFi
+> router go down too, so the desktop app can't alert you. Turn on
+> **[Cloud backup alerts](#6-cloud-backup-alerts-recommended)**. They're free, take about 5 minutes to
+> set up, and email you even when the house has no power or internet.
 
 ## Contents
 
@@ -30,6 +31,7 @@ shows a desktop notification, opens a popup, and emails you. You get a second al
 - [3. Create a Gmail app password](#3-create-a-gmail-app-password)
 - [4. Configure the app and pair the device](#4-configure-the-app-and-pair-the-device)
 - [5. Test it](#5-test-it)
+- [6. Cloud backup alerts (recommended)](#6-cloud-backup-alerts-recommended)
 - [Using the app](#using-the-app)
 - [Whole-house power outages (and why you want a UPS)](#whole-house-power-outages-and-why-you-want-a-ups)
 - [Troubleshooting](#troubleshooting)
@@ -268,6 +270,63 @@ heartbeat interval, plug it into the computer again.
 
 ---
 
+## 6. Cloud backup alerts (recommended)
+
+The desktop app can't alert you when the whole house loses power, because the computer, WiFi router and
+modem go down too. Cloud backup alerts cover that case using **healthchecks.io**, a free monitoring
+service:
+
+- Every minute, the XIAO **checks in** with healthchecks.io over the internet.
+- If the check-ins stop for about 3 minutes, healthchecks.io **emails you**. That happens if:
+  - the sump pump controller loses power,
+  - the whole house loses power, or
+  - the home internet goes down.
+- When the check-ins resume, it emails you again.
+- None of this needs your computer to be on.
+
+Your phone gets these emails even during a blackout, because it uses cellular data. The alert can't tell
+a power outage from an internet outage, so it says the device stopped checking in.
+
+**Setup.** In the app, click **Cloud alerts…** and follow the three steps:
+
+1. **Create a free healthchecks.io account.** Click *Open healthchecks.io sign-up*. Use the email address
+   that should receive the alerts, then confirm it from the email they send you.
+2. **Copy an API key.** On healthchecks.io:
+   - Open your project (called *My First Project* unless you renamed it).
+   - Click **Settings** at the top.
+   - Under **API Access**, click **Create API key**.
+   - Copy the **regular** key, not the read-only one.
+3. **Paste the key** into the app and click **Connect**. The app checks the key and creates a check for
+   each of your devices.
+
+Then **plug each device into the computer by USB once**. The app asks *"Turn on cloud backup alerts for it
+now?"*; click **Yes**. Devices you configure after connecting get cloud alerts automatically.
+
+The **Cloud backup** column in the main window shows each device's state:
+
+| Shows | Meaning |
+|---|---|
+| ✔ Checking in (… ago) | Working |
+| Waiting for first check-in | Just set up; the device hasn't checked in yet |
+| Plug in by USB to finish setup | The device doesn't have its check-in address yet |
+| ⚠ DOWN — alert sent | Check-ins stopped; healthchecks.io has emailed you |
+| Paused (disarmed) | You disarmed monitoring, so cloud alerts are paused too |
+
+**Notes:**
+- **Disarming** in the app pauses the cloud checks too, and arming resumes them. This needs the computer
+  to be on and online at the time you arm or disarm.
+- **Other ways to be alerted.** Alerts go to your healthchecks.io account's email address by default. To
+  add other methods, open **Integrations** on healthchecks.io. Options include the free
+  [ntfy](https://ntfy.sh) push app, Telegram, and Pushover. After adding one, open each
+  check on the website and make sure the new integration is turned on for it.
+- **Cost and limits.** The free plan allows 20 checks, one per device, which is plenty.
+- **Turning it off.** *Cloud alerts… → Turn off cloud backup alerts* deletes the checks the app created.
+  The device keeps pinging the deleted address, which does nothing, until you configure it again by USB.
+- **Testing.** Unplug the device and wait about 3–4 minutes. You should get the healthchecks.io email,
+  in addition to the app's own alert after 90 seconds.
+
+---
+
 ## Using the app
 
 **Armed / Disarmed.** Use the big button at the top-left or the tray/menu-bar icon.
@@ -323,8 +382,9 @@ This system detects a loss of power **at the sump pump controller**. Examples:
 - A plug pulled loose.
 - A failed controller power supply.
 
-**In a whole-house power outage, it can't alert you unless your computer, WiFi router, and internet
-modem stay powered.** Without backup power, here's what happens:
+**In a whole-house power outage, the desktop app can't alert you unless your computer, WiFi router, and
+internet modem stay powered.** **[Cloud backup alerts](#6-cloud-backup-alerts-recommended) solve this for
+free with no extra hardware.** Turn them on. Without them, here's what happens:
 
 - The XIAO stops sending heartbeats (expected).
 - **But** the computer running the app shuts off, so nothing is watching.
@@ -334,8 +394,10 @@ modem stay powered.** Without backup power, here's what happens:
 When power returns, everything boots back up. The app restarts if you set it to run at login, and you'll
 see that the device came back. You will **not** get a timely "power lost" alert during the outage itself.
 
-**Recommendation: put the computer, the WiFi router, and the internet modem/ONT on a UPS (uninterruptible
-power supply).**
+**Optional extra: put the computer, the WiFi router, and the internet modem/ONT on a UPS (uninterruptible
+power supply).** With cloud backup alerts on, a UPS isn't required. It still helps: the desktop app keeps
+running, and with the router and modem on battery, healthchecks.io's "down" alert means the sump
+controller itself lost power rather than the internet.
 
 - A basic **600–1000 VA line-interactive UPS** is enough. These cost roughly US$80–150 (APC Back-UPS,
   CyberPower, Eaton, and similar).
@@ -372,6 +434,10 @@ over the battery-backed router. The power company's own outage alerts are a usef
 | False "lost" alerts | Weak WiFi: check the WiFi signal column. Move the router or add a mesh node or extender, attach the XIAO's antenna, or raise the alert delay (Edit…). |
 | No desktop notifications on macOS | *System Settings → Notifications → Script Editor* (or *Sump Pump Monitor* for the .app). The in-app popup and email still work. |
 | "Gmail rejected the login" | Use an **app password**, not your normal password (see step 3). If you changed your Google password, create a new app password. |
+| Cloud backup shows "Plug in by USB to finish setup" | Plug that device into this computer and click **Yes** when asked to turn on cloud backup alerts. |
+| Cloud backup stays "Waiting for first check-in" | The device can't reach the internet: check the router's internet connection. The device must also run firmware with cloud support; re-flash it if it was flashed before this feature existed. |
+| Cloud backup shows "⚠ … rejected the API key" | The key was deleted on healthchecks.io. Click *Cloud alerts… → Turn off*, then connect again with a new key. |
+| No email from healthchecks.io | On healthchecks.io, open the check and make sure an email integration is turned on for it. Check your spam folder. |
 | "Cannot listen on UDP port 47268" | Another copy of the app (or another program) is using that port. Quit the other copy. |
 
 **Test without hardware:**
@@ -433,6 +499,21 @@ sends one JSON command per line. Each command gets one JSON response; lines star
 Other commands are `reset`, which erases the settings, and `reboot`. `get` never returns the WiFi
 password or the key. It returns `pass_fp` and `key_fp` instead: the first 8 bytes of each one's SHA-256
 hash. The app compares those against what it wrote to confirm both were saved.
+
+**Cloud check-in.**
+- The app uses the healthchecks.io v3 API with your project's API key, which is stored in the OS
+  credential store. It creates one check per device:
+  - period 60 s, grace equal to the outage threshold (at least 120 s),
+  - all of the project's integrations attached,
+  - `manual_resume` turned on, so disarming (which pauses the check) can't be undone by the device's
+    pings.
+- Over USB, the app writes the check's ping URL to the device's `ping` setting.
+- The firmware sends an HTTPS POST to that URL every 60 s from a separate FreeRTOS task, so a slow TLS
+  handshake never delays heartbeats.
+- The firmware verifies the server certificate against a small built-in set of root CAs
+  (Sectigo/USERTrust, which hc-ping.com uses today, plus ISRG/Let's Encrypt).
+- `get` reports `ping_fp`, `cloud_ok`, `cloud_code` and `cloud_age` for diagnosis.
+- Every 60 s the app re-syncs each check (name, grace, paused/active) and shows its status.
 
 **Firmware resilience.**
 - WiFi power-save is off.

@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from . import APP_DISPLAY_NAME, config, serial_link
+from . import cloud as cloud_mod
+from .protocol import fingerprint
 from .controller import SIMULATED_OUTAGE_S, Controller
 from .emailer import SmtpSettings, describe_error
 from .messages import fmt_duration, fmt_uptime
@@ -238,6 +240,161 @@ class SettingsDialog(QDialog):
         self.accept()
 
 
+class CloudSetupDialog(QDialog):
+    """Step-by-step setup of healthchecks.io cloud check-in, written for non-technical users."""
+
+    def __init__(self, ctl: Controller, parent=None):
+        super().__init__(parent)
+        self.ctl = ctl
+        self.setWindowTitle("Cloud backup alerts")
+        self.setMinimumWidth(600)
+        lay = QVBoxLayout(self)
+
+        intro = QLabel(
+            "<h3>Get alerted even when the power or internet is out at home</h3>"
+            "Your sump monitor device checks in with the free <b>healthchecks.io</b> service every minute. "
+            "If the check-ins stop for about 3 minutes — because the sump pump controller lost power, "
+            "the <b>whole house</b> lost power, or the home internet is down — healthchecks.io emails you. "
+            "This works even when this computer is off or has no power.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+
+        self.connected_box = QWidget()
+        cl = QVBoxLayout(self.connected_box)
+        cl.setContentsMargins(0, 8, 0, 0)
+        self.connected_label = QLabel()
+        self.connected_label.setWordWrap(True)
+        self.connected_label.setOpenExternalLinks(True)
+        disconnect = QPushButton("Turn off cloud backup alerts…")
+        disconnect.clicked.connect(self._disconnect)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(disconnect)
+        cl.addWidget(self.connected_label)
+        cl.addLayout(row)
+        lay.addWidget(self.connected_box)
+
+        self.setup_box = QWidget()
+        sl = QVBoxLayout(self.setup_box)
+        sl.setContentsMargins(0, 8, 0, 0)
+        step1 = QLabel("<b>Step 1.</b> Create a free healthchecks.io account. Sign up with the email address "
+                       "that should receive the alerts, and confirm it from the email they send you.")
+        step1.setWordWrap(True)
+        b1 = QPushButton("Open healthchecks.io sign-up")
+        b1.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(cloud_mod.SIGNUP_URL)))
+        step2 = QLabel("<b>Step 2.</b> On healthchecks.io, open your project (it is called “My First "
+                       "Project” unless you renamed it) and click <b>Settings</b> at the top. Under "
+                       "<b>API Access</b>, click <b>Create API key</b>. Use the regular key, <i>not</i> the "
+                       "read-only one, and copy it.")
+        step2.setWordWrap(True)
+        step3 = QLabel("<b>Step 3.</b> Paste the API key here and click Connect:")
+        self.key_edit = QLineEdit()
+        self.key_edit.setPlaceholderText("Paste API key")
+        self.connect_btn = QPushButton("Connect")
+        self.connect_btn.clicked.connect(self._connect)
+        krow = QHBoxLayout()
+        krow.addWidget(self.key_edit, 1)
+        krow.addWidget(self.connect_btn)
+        for w in (step1, b1, step2, step3):
+            sl.addWidget(w, alignment=Qt.AlignmentFlag.AlignLeft if w is b1 else Qt.AlignmentFlag(0))
+        sl.addLayout(krow)
+        lay.addWidget(self.setup_box)
+
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
+        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(self.reject)
+        lay.addWidget(close)
+        ctl.devices_changed.connect(self._refresh)
+        self._refresh()
+
+    def _refresh(self):
+        on = self.ctl.cloud_enabled()
+        self.connected_box.setVisible(on)
+        self.setup_box.setVisible(not on)
+        if not on:
+            return
+        devs = list(self.ctl.cfg.devices.values())
+        lines = []
+        for d in devs:
+            lines.append(f"• <b>{d.name}</b>: {cloud_text(self.ctl, d)}")
+        need_usb = [d for d in devs if not d.cloud_on_device]
+        text = ("✅ <b>Connected to healthchecks.io.</b> Alerts go to the email address of your "
+                "healthchecks.io account (manage them at "
+                "<a href='https://healthchecks.io/'>healthchecks.io</a>).<br><br>")
+        text += "<br>".join(lines) if lines else "No devices paired yet."
+        if need_usb:
+            text += ("<br><br><b>Last step:</b> plug each device marked “plug in” into this computer "
+                     "by USB once. The app will offer to finish the setup.")
+        self.connected_label.setText(text)
+
+    def _connect(self):
+        key = self.key_edit.text().strip()
+        if len(key) < 16:
+            self.status.setText("⚠ That doesn't look like an API key. Copy the whole key from healthchecks.io.")
+            return
+        self.connect_btn.setEnabled(False)
+        self.status.setText("Checking the key…")
+
+        def ok(channels):
+            self.connect_btn.setEnabled(True)
+            self.ctl.cloud_connect(key)
+            if channels:
+                where = ", ".join(f"{c.get('kind', '')}: {c.get('name', '')}".strip(": ") for c in channels)
+                self.status.setText(f"✅ Connected. Alerts will be sent via: {where}")
+            else:
+                self.status.setText(
+                    "⚠ Connected, but your healthchecks.io project has no way to alert you yet. On "
+                    "healthchecks.io open <b>Integrations</b>, add <b>Email</b> with your address, then click "
+                    "Close here and reopen this window.")
+            self._refresh()
+
+        def fail(msg):
+            self.connect_btn.setEnabled(True)
+            self.status.setText(f"❌ Could not connect: {msg}")
+        run_async(lambda: Controller.cloud_test_key(key), ok, fail)
+
+    def _disconnect(self):
+        if QMessageBox.question(
+                self, "Turn off cloud backup alerts",
+                "Stop cloud check-in alerts? This deletes the checks this app created on healthchecks.io. "
+                "Alerts while the power or internet is out will no longer be sent.") \
+                == QMessageBox.StandardButton.Yes:
+            self.ctl.cloud_disconnect()
+            self.status.setText("Cloud backup alerts are off.")
+            self._refresh()
+
+
+def cloud_text(ctl: Controller, d) -> str:
+    """One-line cloud check-in status for a device."""
+    if not ctl.cloud_enabled():
+        return "Off"
+    st = ctl.cloud_state.get(d.mac, {})
+    if st.get("error"):
+        return f"⚠ {st['error']}"
+    if not d.cloud_uuid:
+        return "Setting up…"
+    if not d.cloud_on_device:
+        return "Plug in by USB to finish setup"
+    status = st.get("status")
+    last = st.get("last_ping")
+    age = ""
+    if last:
+        try:
+            ts = datetime.fromisoformat(last.replace("Z", "+00:00"))
+            age = f" ({fmt_duration((datetime.now(ts.tzinfo) - ts).total_seconds())} ago)"
+        except ValueError:
+            pass
+    return {
+        "up": f"✔ Checking in{age}",
+        "grace": f"Late{age}",
+        "down": "⚠ DOWN — alert sent",
+        "paused": "Paused (disarmed)",
+        "new": "Waiting for first check-in",
+    }.get(status, "Checking…")
+
+
 class EditDeviceDialog(QDialog):
     def __init__(self, ctl: Controller, mac: str, parent=None):
         super().__init__(parent)
@@ -381,12 +538,17 @@ class ConfigureDeviceDialog(QDialog):
 
         def work():
             assert self.link
+            cloud_res = self.ctl.cloud_prepare(self.mac, name, threshold)
+            if cloud_res.get("error"):
+                raise RuntimeError(f"cloud backup alerts: {cloud_res['error']}. Check your internet connection, "
+                                   "or turn cloud backup alerts off.")
             serial_link.configure(self.link, ssid=ssid, password=password, name=name,
-                                  interval_s=interval, threshold_s=threshold, key=key)
-            return True
+                                  interval_s=interval, threshold_s=threshold, key=key,
+                                  ping_url=cloud_res.get("ping_url", ""))
+            return cloud_res
 
-        def written(_):
-            self.ctl.pair_device(self.mac, name, interval, threshold, key)
+        def written(cloud_res):
+            self.ctl.pair_device(self.mac, name, interval, threshold, key, cloud_res)
             self.status.setText("✅ Settings saved and verified. Paired with this computer.\n"
                                 "Waiting for the device to join WiFi…")
             run_async(lambda: serial_link.wait_for_wifi(self.link, 30, lambda: self._cancelled),
@@ -401,7 +563,9 @@ class ConfigureDeviceDialog(QDialog):
         if info.get("wifi") == "connected":
             self.status.setText(
                 f"✅ Saved, verified and paired.\n✅ Connected to WiFi: IP {info.get('ip')}, "
-                f"signal {rssi_text(info.get('rssi'))}.\n\nYou can now unplug the device and plug it into "
+                f"signal {rssi_text(info.get('rssi'))}."
+                + ("\n✅ Cloud backup alerts are set up on this device." if self.ctl.cloud_enabled() else "")
+                + "\n\nYou can now unplug the device and plug it into "
                 "the sump pump controller's USB port. Its heartbeat will appear in the main window.")
         else:
             self.status.setText(
@@ -422,7 +586,7 @@ class ConfigureDeviceDialog(QDialog):
 # ---------------------------------------------------------------- main window
 
 class MainWindow(QMainWindow):
-    COLS = ["Device", "Status", "WiFi signal", "Last heartbeat", "ESP32 uptime", "MAC"]
+    COLS = ["Device", "Status", "WiFi signal", "Last heartbeat", "ESP32 uptime", "Cloud backup", "MAC"]
 
     def __init__(self, ctl: Controller):
         super().__init__()
@@ -453,6 +617,9 @@ class MainWindow(QMainWindow):
         self.sim_btn.clicked.connect(self._simulate)
         self.cfg_btn = QPushButton("Configure device…")
         self.cfg_btn.clicked.connect(self._configure_clicked)
+        cloud_btn = QPushButton("Cloud alerts…")
+        cloud_btn.setToolTip("Alerts that still work when the house loses power or internet")
+        cloud_btn.clicked.connect(lambda: CloudSetupDialog(ctl, self).exec())
         settings_btn = QPushButton("Settings…")
         settings_btn.clicked.connect(lambda: SettingsDialog(ctl, self).exec())
         top = QHBoxLayout()
@@ -460,6 +627,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.summary, 1)
         top.addWidget(self.sim_btn)
         top.addWidget(self.cfg_btn)
+        top.addWidget(cloud_btn)
         top.addWidget(settings_btn)
 
         # -- device table
@@ -549,6 +717,7 @@ class MainWindow(QMainWindow):
         ctl.notify.connect(lambda t, m: desktop_notify(t, m, self.tray))
         ctl.status.connect(lambda m: self.statusBar().showMessage(m, 0))
         ctl.simulation_running.connect(lambda on: self.sim_btn.setEnabled(not on))
+        ctl.cloud_changed.connect(self.refresh)
         self.refresh()
 
     # -- log
@@ -585,7 +754,7 @@ class MainWindow(QMainWindow):
             cells = [d.name, status, rssi_text(st.rssi if st else None),
                      ago(st.last_seen_wall if st else None),
                      fmt_uptime(st.last_uptime_ms) if st and st.last_uptime_ms is not None else "—",
-                     d.mac]
+                     cloud_text(ctl, d), d.mac]
             for col, text in enumerate(cells):
                 item = self.table.item(row, col)
                 if item is None:
@@ -594,6 +763,8 @@ class MainWindow(QMainWindow):
                 item.setText(text)
                 item.setData(Qt.ItemDataRole.UserRole, d.mac)
                 fg = color if col == 1 else (AMBER if col == 2 and low else None)
+                if col == 5 and cells[5].startswith("⚠"):
+                    fg = RED
                 item.setForeground(QBrush(QColor(fg)) if fg else QBrush())
             if st and st.rejected:
                 self.table.item(row, 1).setToolTip(f"{st.rejected} stale/replayed heartbeat(s) rejected")
@@ -680,6 +851,16 @@ class MainWindow(QMainWindow):
         mac = hello["mac"]
         paired = mac in self.ctl.cfg.devices
         configured = hello.get("configured")
+        if paired and configured and self.ctl.cloud_enabled():
+            d = self.ctl.cfg.devices[mac]
+            if not d.cloud_ping_url or hello.get("ping_fp") != fingerprint(d.cloud_ping_url.encode()):
+                self.bring_to_front()
+                if QMessageBox.question(
+                        self, "Finish cloud backup alerts",
+                        f"“{d.name}” is connected by USB. Turn on cloud backup alerts for it now? "
+                        "This takes a few seconds.") == QMessageBox.StandardButton.Yes:
+                    self._enable_cloud_on(port, mac)
+                return
         if paired and configured:
             text = (f"Sump monitor device {mac} (“{self.ctl.cfg.devices[mac].name}”) is connected by USB."
                     "\n\nIt is already configured and paired. Change its settings?")
@@ -690,6 +871,37 @@ class MainWindow(QMainWindow):
         self.bring_to_front()
         if QMessageBox.question(self, "Device connected", text) == QMessageBox.StandardButton.Yes:
             self._open_configure(port, hello)
+
+    def _enable_cloud_on(self, port: str, mac: str):
+        d = self.ctl.cfg.devices[mac]
+        self.detector.busy.add(port)
+        self.statusBar().showMessage(f"Setting up cloud backup alerts on “{d.name}”…")
+
+        def work():
+            res = self.ctl.cloud_prepare(mac, d.name, d.threshold_s)
+            if res.get("error"):
+                raise RuntimeError(res["error"])
+            link, _ = serial_link.open_device(port)
+            try:
+                serial_link.set_ping_url(link, res["ping_url"])
+            finally:
+                link.close()
+            return res
+
+        def done(res):
+            self.detector.busy.discard(port)
+            self.ctl.cloud_mark_on_device(mac, res)
+            self.statusBar().showMessage("")
+            QMessageBox.information(self, "Cloud backup alerts",
+                                    f"✅ Cloud backup alerts are on for “{d.name}”. You can unplug it "
+                                    "and put it back on the sump pump controller.")
+
+        def fail(msg):
+            self.detector.busy.discard(port)
+            self.statusBar().showMessage("")
+            QMessageBox.warning(self, "Cloud backup alerts", f"Could not finish the setup: {msg}\n\n"
+                                "Unplug the device, plug it back in, and try again.")
+        run_async(work, done, fail)
 
     def _configure_clicked(self):
         found = self.detector.found

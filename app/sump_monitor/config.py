@@ -50,6 +50,11 @@ class DeviceConfig:
     last_boot: int = 0
     last_seq: int = -1
     paired_at: str = ""
+    # Cloud check-in (healthchecks.io): check UUID, the URL the device pings, and whether the
+    # device has been given that URL over USB yet.
+    cloud_uuid: str = ""
+    cloud_ping_url: str = ""
+    cloud_on_device: bool = False
 
 
 @dataclass
@@ -58,6 +63,7 @@ class AppConfig:
     smtp_sender: str = ""            # Gmail address
     armed: bool = True
     keep_awake: bool = True          # prevent idle sleep so the computer can receive heartbeats
+    cloud_enabled: bool = False      # healthchecks.io cloud check-in (API key lives in keyring)
     low_rssi_dbm: int = LOW_RSSI_DBM
     devices: dict[str, DeviceConfig] = field(default_factory=dict)
 
@@ -124,5 +130,20 @@ def set_pairing_key(mac: str, key: bytes) -> None:
 def delete_pairing_key(mac: str) -> None:
     try:
         keyring.delete_password(KEYRING_SERVICE, f"pairing:{mac}")
+    except keyring.errors.PasswordDeleteError:
+        pass
+
+
+def get_cloud_key() -> str | None:
+    return keyring.get_password(KEYRING_SERVICE, "healthchecks:api_key")
+
+
+def set_cloud_key(key: str) -> None:
+    keyring.set_password(KEYRING_SERVICE, "healthchecks:api_key", key)
+
+
+def delete_cloud_key() -> None:
+    try:
+        keyring.delete_password(KEYRING_SERVICE, "healthchecks:api_key")
     except keyring.errors.PasswordDeleteError:
         pass
