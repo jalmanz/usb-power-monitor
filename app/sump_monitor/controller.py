@@ -1,0 +1,270 @@
+"""Application core: wires the listener, monitor, log, alerts and email queue together."""
+from __future__ import annotations
+
+import socket
+from dataclasses import replace
+from datetime import datetime, timedelta
+
+from PySide6.QtCore import QObject, QTimer, Signal
+
+from . import config, protocol
+from .config import AppConfig, DeviceConfig
+from .emailer import EmailQueue, SmtpSettings, smtp_send
+from .eventlog import EventLog
+from .listener import UdpListener
+from .messages import alert_text, fmt_duration, log_line
+from .monitor import LOST, Event, Monitor
+from .power import PowerGuard
+
+SIMULATED_OUTAGE_S = 15
+
+
+class _Bridge(QObject):
+    """Carries callbacks from worker threads onto the Qt main thread."""
+    datagram = Signal(bytes, str)
+    email_result = Signal(bool, str)
+    listener_error = Signal(str)
+
+
+class Controller(QObject):
+    devices_changed = Signal()
+    armed_changed = Signal(bool)
+    alert = Signal(str, str, bool)        # title, text, is_lost
+    notify = Signal(str, str)             # title, text → desktop notification
+    status = Signal(str)
+    simulation_running = Signal(bool)
+
+    def __init__(self):
+        super().__init__()
+        self.cfg: AppConfig = config.load()
+        self.log = EventLog(config.log_path())
+        self.monitor = Monitor(low_rssi_dbm=self.cfg.low_rssi_dbm)
+        self.unpaired: dict[str, tuple[str, str, datetime]] = {}   # mac → (name, ip, last seen)
+        self.bad_signatures = 0
+        self.listener_ok = False
+        self._simulating = False
+        self.power = PowerGuard()
+
+        self._keys: dict[str, bytes] = {}
+        for mac, d in self.cfg.devices.items():
+            key = config.get_pairing_key(mac)
+            if key:
+                self._keys[mac] = key
+            self.monitor.add_device(mac, d.name, d.threshold_s, (d.last_boot, d.last_seq))
+        self._smtp_password = config.get_smtp_password(self.cfg.smtp_sender) or ""
+
+        self._bridge = _Bridge()
+        self._bridge.datagram.connect(self._on_datagram)
+        self._bridge.email_result.connect(self._on_email_result)
+        self._bridge.listener_error.connect(self.status.emit)
+
+        self.emails = EmailQueue(config.email_queue_path(), self.smtp_settings,
+                                 self._bridge.email_result.emit)
+        self.listener = UdpListener(self._bridge.datagram.emit, self._bridge.listener_error.emit)
+
+        self._tick_timer = QTimer(self)
+        self._tick_timer.timeout.connect(self._tick)
+        self._persist_timer = QTimer(self)
+        self._persist_timer.timeout.connect(self._persist_counters)
+
+    # ------------------------------------------------------------ lifecycle
+
+    def start(self) -> None:
+        self.power.apply(self.cfg.keep_awake)
+        try:
+            self.listener.start()
+            self.listener_ok = True
+        except OSError as e:
+            self.status.emit(f"Cannot listen on UDP port {protocol.UDP_PORT}: {e}. "
+                             "Is another copy of the app running?")
+        self.emails.start()
+        self._tick_timer.start(1000)
+        self._persist_timer.start(60_000)
+        if self.cfg.armed:
+            self.log.write("STARTED", f"Monitor started (armed), watching {len(self.cfg.devices)} device(s)")
+        if self.emails.pending():
+            self.status.emit(f"{self.emails.pending()} queued email(s) from a previous session will be retried.")
+
+    def shutdown(self) -> None:
+        self._persist_counters(force=True)
+        self.listener.stop()
+        self.emails.stop()
+        self.power.release()
+        self.log.close()
+
+    # ------------------------------------------------------------ heartbeats
+
+    def _on_datagram(self, data: bytes, ip: str) -> None:
+        try:
+            hb = protocol.decode(data, self._keys.get)
+        except protocol.UnknownDevice as e:
+            first = e.mac not in self.unpaired
+            self.unpaired[e.mac] = (e.name, ip, datetime.now())
+            if first:
+                self.devices_changed.emit()
+            return
+        except protocol.BadSignature:
+            self.bad_signatures += 1
+            return
+        except protocol.PacketError:
+            return
+        accepted, events = self.monitor.on_heartbeat(hb)
+        for ev in events:
+            self._handle(ev)
+        if accepted:
+            self.devices_changed.emit()
+
+    def _tick(self) -> None:
+        for ev in self.monitor.tick():
+            self._handle(ev)
+        self.devices_changed.emit()
+
+    def _persist_counters(self, force: bool = False) -> None:
+        dirty = False
+        for mac, st in self.monitor.devices.items():
+            d = self.cfg.devices.get(mac)
+            if d and st.counter_dirty:
+                d.last_boot, d.last_seq = st.last_counter
+                st.counter_dirty = False
+                dirty = True
+        if dirty or force:
+            config.save(self.cfg)
+
+    # ------------------------------------------------------------ events & alerts
+
+    def _handle(self, ev: Event) -> None:
+        if not self.cfg.armed:
+            return                       # state is still tracked; nothing is logged or alerted
+        tag, msg = log_line(ev)
+        self.log.write(tag, msg)
+        if ev.kind in ("lost", "restored"):
+            text = alert_text(ev)
+            self.notify.emit(text.title, text.short)
+            self.alert.emit(text.title, text.short, ev.kind == "lost")
+            host = socket.gethostname()
+            self.emails.enqueue(text.title, f"{text.detail}\n\n— Sump Pump Monitor on {host}\n")
+
+    def set_armed(self, armed: bool) -> None:
+        if armed == self.cfg.armed:
+            return
+        self.cfg.armed = armed
+        config.save(self.cfg)
+        self.log.write("ARMED" if armed else "DISARMED",
+                       "Monitoring armed: alerts enabled" if armed else
+                       "Monitoring disarmed: no logging or alerts until re-armed")
+        self.armed_changed.emit(armed)
+        if armed:
+            # Anything already down while disarmed gets alerted now rather than silently ignored.
+            now, wall = self.monitor.clock(), self.monitor.wall()
+            for d in self.monitor.lost_devices():
+                ref = d.last_seen_mono if d.last_seen_mono is not None else d.since_mono
+                self._handle(Event(kind="lost", mac=d.mac, name=d.name, when=wall,
+                                   last_heartbeat=d.last_seen_wall, last_uptime_ms=d.last_uptime_ms,
+                                   outage_s=now - ref))
+
+    def simulate_outage(self) -> str | None:
+        """Run the full lost → restored alert path with [TEST] events. Returns an error message or None."""
+        if self._simulating:
+            return "A simulated outage is already running."
+        if not self.cfg.armed:
+            return "The system is disarmed. Arm it first; when disarmed, no alerts are sent."
+        dev = next(iter(sorted(self.cfg.devices.values(), key=lambda d: d.name.lower())), None)
+        mac, name = (dev.mac, dev.name) if dev else ("00:00:00:00:00:00", "Test device")
+        st = self.monitor.devices.get(mac)
+        last_hb = (st.last_seen_wall if st and st.last_seen_wall
+                   else datetime.now() - timedelta(seconds=(dev.threshold_s if dev else 90)))
+        last_up = st.last_uptime_ms if st and st.last_uptime_ms is not None else 123_456_789
+        self._simulating = True
+        self.simulation_running.emit(True)
+        self._handle(Event(kind="lost", mac=mac, name=name, when=datetime.now(), last_heartbeat=last_hb,
+                           last_uptime_ms=last_up, outage_s=(datetime.now() - last_hb).total_seconds(),
+                           test=True))
+
+        def restore():
+            self._simulating = False
+            self.simulation_running.emit(False)
+            self._handle(Event(kind="restored", mac=mac, name=name, when=datetime.now(),
+                               last_heartbeat=last_hb, uptime_ms=SIMULATED_OUTAGE_S * 1000 - 3000,
+                               outage_s=(datetime.now() - last_hb).total_seconds(),
+                               rebooted=True, test=True))
+        QTimer.singleShot(SIMULATED_OUTAGE_S * 1000, restore)
+        return None
+
+    def _on_email_result(self, ok: bool, message: str) -> None:
+        self.log.write("EMAIL SENT" if ok else "EMAIL FAILED", message)
+        self.devices_changed.emit()
+
+    # ------------------------------------------------------------ settings
+
+    def smtp_settings(self) -> SmtpSettings:
+        # Called from the email thread; reads plain attributes only.
+        return SmtpSettings(self.cfg.smtp_sender, self._smtp_password, self.cfg.recipient_list())
+
+    def has_smtp_password(self) -> bool:
+        return bool(self._smtp_password)
+
+    def save_settings(self, recipients: str, sender: str, password: str | None, keep_awake: bool) -> None:
+        sender = sender.strip()
+        if sender.lower() != self.cfg.smtp_sender.lower() and password is None:
+            password = config.get_smtp_password(sender) or ""
+        if password is not None:
+            password = password.strip()
+            if password:
+                config.set_smtp_password(sender, password)
+            self._smtp_password = password
+        self.cfg.recipients = recipients.strip()
+        self.cfg.smtp_sender = sender
+        if keep_awake != self.cfg.keep_awake:
+            self.cfg.keep_awake = keep_awake
+            self.power.apply(keep_awake)
+        config.save(self.cfg)
+        self.emails.retry_now()
+
+    @staticmethod
+    def send_test_email(settings: SmtpSettings) -> None:
+        """Blocking; run off the UI thread. Raises on failure."""
+        smtp_send(settings, "Sump pump monitor: test email",
+                  "This is a test email from Sump Pump Monitor. Email alerts are working.\n")
+
+    # ------------------------------------------------------------ devices
+
+    def pair_device(self, mac: str, name: str, interval_s: int, threshold_s: int, key: bytes) -> None:
+        config.set_pairing_key(mac, key)
+        self._keys[mac] = key
+        self.cfg.devices[mac] = DeviceConfig(mac=mac, name=name, threshold_s=threshold_s,
+                                             interval_s=interval_s,
+                                             paired_at=datetime.now().isoformat(timespec="seconds"))
+        config.save(self.cfg)
+        self.monitor.add_device(mac, name, threshold_s, (0, -1))   # new key → new counter history
+        self.unpaired.pop(mac, None)
+        if self.cfg.armed:
+            self.log.write("DEVICE PAIRED", f"Paired “{name}” ({mac}); heartbeat every {interval_s}s, "
+                                            f"alert after {fmt_duration(threshold_s)} without one")
+        self.devices_changed.emit()
+
+    def update_device(self, mac: str, name: str, threshold_s: int) -> None:
+        d = self.cfg.devices.get(mac)
+        if not d:
+            return
+        self.cfg.devices[mac] = replace(d, name=name, threshold_s=threshold_s)
+        config.save(self.cfg)
+        st = self.monitor.devices.get(mac)
+        if st:
+            st.name, st.threshold_s = name, threshold_s
+        self.devices_changed.emit()
+
+    def forget_device(self, mac: str) -> None:
+        d = self.cfg.devices.pop(mac, None)
+        if not d:
+            return
+        config.save(self.cfg)
+        config.delete_pairing_key(mac)
+        self._keys.pop(mac, None)
+        self.monitor.remove_device(mac)
+        if self.cfg.armed:
+            self.log.write("DEVICE REMOVED", f"Forgot “{d.name}” ({mac})")
+        self.devices_changed.emit()
+
+    def is_lost(self, mac: str) -> bool:
+        st = self.monitor.devices.get(mac)
+        return bool(st and st.state == LOST)

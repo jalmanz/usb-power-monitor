@@ -1,0 +1,145 @@
+"""USB serial link to the XIAO: discovery and the JSON-lines config protocol (firmware/src/console.cpp)."""
+from __future__ import annotations
+
+import json
+import time
+
+import serial
+from serial.tools import list_ports
+
+from .protocol import FW_NAME, fingerprint, normalize_mac
+
+ESPRESSIF_VID = 0x303A
+
+
+class DeviceError(RuntimeError):
+    pass
+
+
+def candidate_ports() -> list[str]:
+    """Serial ports that look like an ESP32-S3 native USB port."""
+    return sorted(p.device for p in list_ports.comports() if p.vid == ESPRESSIF_VID)
+
+
+class DeviceLink:
+    def __init__(self, port: str):
+        self.port = port
+        self._id = 0
+        self._ser = serial.Serial()
+        self._ser.port = port
+        self._ser.baudrate = 115200
+        self._ser.timeout = 0.2
+        self._ser.write_timeout = 2
+        # Keep DTR/RTS de-asserted: certain DTR/RTS sequences reset the ESP32-S3 into the bootloader.
+        self._ser.dtr = False
+        self._ser.rts = False
+        self._ser.open()
+        time.sleep(0.2)
+        self._ser.reset_input_buffer()
+
+    def close(self) -> None:
+        try:
+            self._ser.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def command(self, cmd: str, timeout: float = 3.0, **fields) -> dict:
+        self._id += 1
+        req = {"cmd": cmd, "id": self._id, **fields}
+        self._ser.write((json.dumps(req, separators=(",", ":")) + "\n").encode())
+        self._ser.flush()
+        deadline = time.monotonic() + timeout
+        buf = b""
+        while time.monotonic() < deadline:
+            chunk = self._ser.readline()
+            if not chunk:
+                continue
+            buf += chunk
+            if not buf.endswith(b"\n"):
+                continue
+            line, buf = buf.strip(), b""
+            if not line.startswith(b"{"):
+                continue                    # "# ..." log lines
+            try:
+                resp = json.loads(line)
+            except ValueError:
+                continue
+            if resp.get("id") != self._id:
+                continue
+            if not resp.get("ok"):
+                raise DeviceError(resp.get("err", "device reported an error"))
+            return resp
+        raise DeviceError(f"no response to '{cmd}' from {self.port}")
+
+    def hello(self) -> dict:
+        resp = self.command("hello", timeout=1.5)
+        if resp.get("fw") != FW_NAME:
+            raise DeviceError("not a sump monitor device")
+        resp["mac"] = normalize_mac(resp["mac"])
+        return resp
+
+    def get(self) -> dict:
+        resp = self.command("get")
+        resp["mac"] = normalize_mac(resp["mac"])
+        return resp
+
+
+def open_device(port: str, attempts: int = 3) -> tuple[DeviceLink, dict]:
+    """Open a port and confirm it runs this firmware. Returns (link, hello response)."""
+    last: Exception | None = None
+    link = DeviceLink(port)
+    try:
+        for i in range(attempts):
+            try:
+                return link, link.hello()
+            except DeviceError as e:
+                last = e
+                if i == attempts - 2:
+                    link._ser.dtr = True     # some USB stacks only deliver data with DTR asserted
+    except Exception:
+        link.close()
+        raise
+    link.close()
+    raise DeviceError(str(last))
+
+
+def configure(link: DeviceLink, *, ssid: str, password: str | None, name: str,
+              interval_s: int, threshold_s: int, key: bytes) -> dict:
+    """Write settings, then read them back and verify. password=None keeps the device's current one."""
+    fields = {"ssid": ssid, "name": name, "int": interval_s, "thr": threshold_s, "key": key.hex()}
+    if password is not None:
+        fields["pass"] = password
+    link.command("set", timeout=5, **fields)
+
+    info = link.get()
+    mismatches = []
+    if info.get("ssid") != ssid:
+        mismatches.append("WiFi network")
+    if info.get("name") != name:
+        mismatches.append("device name")
+    if info.get("int") != interval_s:
+        mismatches.append("heartbeat interval")
+    if info.get("thr") != threshold_s:
+        mismatches.append("outage threshold")
+    if info.get("key_fp") != fingerprint(key):
+        mismatches.append("pairing key")
+    if password is not None and info.get("pass_fp") != fingerprint(password.encode()):
+        mismatches.append("WiFi password")
+    if mismatches:
+        raise DeviceError("read-back did not match for: " + ", ".join(mismatches))
+    return info
+
+
+def wait_for_wifi(link: DeviceLink, timeout: float = 30.0, cancelled=lambda: False) -> dict:
+    deadline = time.monotonic() + timeout
+    info = link.get()
+    while info.get("wifi") != "connected" and time.monotonic() < deadline and not cancelled():
+        time.sleep(1)
+        info = link.get()
+    return info

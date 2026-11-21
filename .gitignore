@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+app/build/
+app/dist/
+# PlatformIO
+firmware/.pio/
+firmware/.vscode/
+.DS_Store

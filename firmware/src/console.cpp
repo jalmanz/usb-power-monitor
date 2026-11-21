@@ -1,0 +1,188 @@
+#include "console.h"
+#include <Arduino.h>
+#include <WiFi.h>
+#include <ArduinoJson.h>
+#include <stdarg.h>
+#include "config.h"
+#include "settings.h"
+#include "crypto.h"
+#include "device.h"
+
+static char   s_line[1024];
+static size_t s_len = 0;
+static bool   s_overflow = false;
+
+void consoleBegin() {
+#if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+    // Never block when no USB host is attached (the sump controller port is power-only).
+    Serial.setTxTimeoutMs(0);
+#endif
+    Serial.begin(115200);
+}
+
+void consoleLog(const char* fmt, ...) {
+    char buf[200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    Serial.print("# ");
+    Serial.println(buf);
+}
+
+static void reply(JsonDocument& resp, const JsonDocument& req) {
+    if (req["id"].is<int>()) resp["id"] = req["id"].as<int>();
+    serializeJson(resp, Serial);
+    Serial.println();
+}
+
+static void replyError(const JsonDocument& req, const char* err) {
+    JsonDocument resp;
+    resp["ok"]  = false;
+    resp["err"] = err;
+    reply(resp, req);
+}
+
+static void fillIdentity(JsonDocument& r) {
+    r["ok"]  = true;
+    r["fw"]  = SUMPMON_FW_NAME;
+    r["ver"] = SUMPMON_FW_VERSION;
+    r["mac"] = deviceMac();
+}
+
+static void cmdHello(const JsonDocument& req) {
+    JsonDocument r;
+    fillIdentity(r);
+    r["configured"] = settingsConfigured();
+    reply(r, req);
+}
+
+static void cmdGet(const JsonDocument& req) {
+    JsonDocument r;
+    fillIdentity(r);
+    r["ssid"]     = g_settings.ssid;
+    r["name"]     = g_settings.name;
+    r["int"]      = g_settings.intervalS;
+    r["thr"]      = g_settings.thresholdS;
+    r["pass_set"] = g_settings.pass.length() > 0;
+    r["pass_fp"]  = fingerprint((const uint8_t*)g_settings.pass.c_str(), g_settings.pass.length());
+    r["key_set"]  = g_settings.hasKey;
+    r["key_fp"]   = g_settings.hasKey ? fingerprint(g_settings.key, PAIRING_KEY_LEN) : String("");
+    r["wifi"]     = wifiStateName();
+    r["ip"]       = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("");
+    r["rssi"]     = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+    r["boot"]     = deviceBootCount();
+    r["up"]       = deviceUptimeMs();
+    r["sent"]     = heartbeatsSent();
+    reply(r, req);
+}
+
+static bool printableAscii(const char* s) {
+    for (; *s; s++) if (*s < 0x20 || *s > 0x7e) return false;
+    return true;
+}
+
+static void cmdSet(const JsonDocument& req) {
+    // Validate everything first; apply only if all fields are good.
+    Settings next = g_settings;
+    bool wifiChanged = false;
+
+    if (req["ssid"].is<const char*>()) {
+        const char* v = req["ssid"];
+        size_t n = strlen(v);
+        if (n == 0 || n > MAX_SSID_LEN) return replyError(req, "ssid must be 1-32 characters");
+        wifiChanged |= next.ssid != v;
+        next.ssid = v;
+    }
+    if (req["pass"].is<const char*>()) {
+        const char* v = req["pass"];
+        size_t n = strlen(v);
+        if (n != 0 && (n < 8 || n > MAX_PASS_LEN)) return replyError(req, "password must be empty (open network) or 8-63 characters");
+        wifiChanged |= next.pass != v;
+        next.pass = v;
+    }
+    if (req["name"].is<const char*>()) {
+        const char* v = req["name"];
+        size_t n = strlen(v);
+        if (n == 0 || n > MAX_NAME_LEN || !printableAscii(v)) return replyError(req, "name must be 1-32 printable ASCII characters");
+        next.name = v;
+    }
+    if (!req["int"].isNull()) {
+        if (!req["int"].is<int>()) return replyError(req, "int must be an integer");
+        int v = req["int"];
+        if (v < MIN_INTERVAL_S || v > MAX_INTERVAL_S) return replyError(req, "int out of range (2-300)");
+        next.intervalS = (uint16_t)v;
+    }
+    if (!req["thr"].isNull()) {
+        if (!req["thr"].is<int>()) return replyError(req, "thr must be an integer");
+        int v = req["thr"];
+        if (v < MIN_THRESHOLD_S || v > MAX_THRESHOLD_S) return replyError(req, "thr out of range (10-3600)");
+        next.thresholdS = (uint16_t)v;
+    }
+    if (req["key"].is<const char*>()) {
+        if (!fromHex(req["key"], next.key, PAIRING_KEY_LEN)) return replyError(req, "key must be 64 hex characters");
+        next.hasKey = true;
+    }
+
+    g_settings = next;
+    if (!settingsSave()) return replyError(req, "NVS write failed");
+
+    JsonDocument r;
+    r["ok"] = true;
+    reply(r, req);
+    if (wifiChanged) requestWifiRestart();
+}
+
+static void cmdReset(const JsonDocument& req) {
+    settingsErase();
+    JsonDocument r;
+    r["ok"] = true;
+    reply(r, req);
+    requestWifiRestart();
+}
+
+static void cmdReboot(const JsonDocument& req) {
+    JsonDocument r;
+    r["ok"] = true;
+    reply(r, req);
+    requestReboot(300);
+}
+
+static void handleLine(const char* line) {
+    while (*line == ' ' || *line == '\t') line++;
+    if (*line == '\0') return;
+
+    JsonDocument req;
+    DeserializationError e = deserializeJson(req, line);
+    if (e) return replyError(req, "invalid JSON");
+
+    const char* cmd = req["cmd"] | "";
+    if      (!strcmp(cmd, "hello"))  cmdHello(req);
+    else if (!strcmp(cmd, "get"))    cmdGet(req);
+    else if (!strcmp(cmd, "set"))    cmdSet(req);
+    else if (!strcmp(cmd, "reset"))  cmdReset(req);
+    else if (!strcmp(cmd, "reboot")) cmdReboot(req);
+    else                             replyError(req, "unknown cmd");
+}
+
+void consolePoll() {
+    while (Serial.available() > 0) {
+        int c = Serial.read();
+        if (c < 0) break;
+        if (c == '\r') continue;
+        if (c == '\n') {
+            if (s_overflow) {
+                JsonDocument empty;
+                replyError(empty, "line too long");
+            } else {
+                s_line[s_len] = '\0';
+                handleLine(s_line);
+            }
+            s_len = 0;
+            s_overflow = false;
+            continue;
+        }
+        if (s_len < sizeof(s_line) - 1) s_line[s_len++] = (char)c;
+        else s_overflow = true;
+    }
+}

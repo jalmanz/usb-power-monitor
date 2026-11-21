@@ -1,0 +1,6 @@
+# Sump Pump Monitor desktop app (Python 3.10+; macOS 12+ / Windows 10+)
+PySide6-Essentials>=6.6
+pyserial>=3.5
+keyring>=24
+platformdirs>=4
+certifi>=2024.2.2
