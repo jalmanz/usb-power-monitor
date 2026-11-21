@@ -77,16 +77,10 @@ Answer these prompts when they appear:
 
 ### Windows
 
-Install Python 3.10 or newer from **https://www.python.org/downloads/**. On the installer's first screen,
-**tick "Add python.exe to PATH"**. Then open **Command Prompt** and run:
-
-```bat
-cd path\to\sump-monitor\app
-py -3 -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-```
-
-From then on, start the app by double-clicking **`app\run-windows.bat`**. You can also build a
+1. Install Python 3.10 or newer from **https://www.python.org/downloads/**. On the installer's first
+   screen, **tick "Add python.exe to PATH"**.
+2. In the `sump-monitor\app` folder, double-click **`setup-windows.bat`** (one time, a few minutes).
+3. Start the app by double-clicking **`run-windows.bat`**. You can also build a
 standalone `.exe`; see [For developers](#for-developers).
 
 ## 2. Set up alerts (healthchecks.io)

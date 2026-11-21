@@ -11,8 +11,15 @@ from . import APP_DISPLAY_NAME, APP_NAME, config
 
 def run_esptool(args: list[str]) -> int:
     """Child-process mode used by the firmware installer (see firmware_bundle.py)."""
-    sys.stdout.reconfigure(line_buffering=True)
-    sys.stderr.reconfigure(line_buffering=True)
+    import os
+    # A windowed program (pythonw.exe, a PyInstaller --windowed build) may start with no stdout/stderr.
+    # Progress output is then lost, but flashing must still work and report its exit code.
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name)
+        if stream is None:
+            setattr(sys, name, open(os.devnull, "w"))
+        else:
+            stream.reconfigure(line_buffering=True)
     import esptool
     try:
         esptool.main(args)
