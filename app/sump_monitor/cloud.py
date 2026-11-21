@@ -17,7 +17,7 @@ API_BASE = "https://healthchecks.io/api/v3"
 # Sign-up is a pop-up form on the home page (/accounts/signup/ only accepts form POSTs: HTTP 405).
 SIGNUP_URL = "https://healthchecks.io/"
 PING_INTERVAL_S = 60            # must match CLOUD_PING_INTERVAL_MS in firmware/src/config.h
-MIN_GRACE_S = 120
+MIN_ALERT_AFTER_S = 120     # healthchecks.io minimums: period 60 s + grace 60 s
 
 CHECK_DESC = (
     "Sump Pump Monitor cloud check-in. The monitor device on the sump pump controller checks in every "
@@ -31,12 +31,29 @@ class CloudError(RuntimeError):
         self.status = status
 
 
+def send_fail_ping(ping_url: str, body: str, timeout: float = 20) -> None:
+    """Signal a failure for a check (healthchecks.io then sends its DOWN alert). Used for test alerts."""
+    req = urllib.request.Request(ping_url.rstrip("/") + "/fail", data=body.encode(), method="POST",
+                                 headers={"User-Agent": "SumpPumpMonitor", "Content-Type": "text/plain"})
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            reply = r.read().decode(errors="replace").strip()
+    except urllib.error.HTTPError as e:
+        raise CloudError(f"healthchecks.io refused the test (HTTP {e.code})", e.code) from None
+    except (urllib.error.URLError, OSError) as e:
+        raise CloudError(f"cannot reach healthchecks.io ({getattr(e, 'reason', e)})") from None
+    if reply.lower() != "ok":
+        raise CloudError(f"healthchecks.io replied “{reply}”")
+
+
 def check_name(device_name: str) -> str:
     return f"Sump pump “{device_name}”"[:100]
 
 
-def grace_for(threshold_s: int) -> int:
-    return max(MIN_GRACE_S, int(threshold_s))
+def grace_for(alert_after_s: int) -> int:
+    """The device's alert delay is period + grace: alert this long after the last check-in."""
+    return max(60, int(alert_after_s) - PING_INTERVAL_S)
 
 
 class Healthchecks:

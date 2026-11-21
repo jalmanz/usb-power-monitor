@@ -1,13 +1,8 @@
-import json
-import threading
-import time
 from datetime import datetime, timedelta
 
 import pytest
 
 from sump_monitor import protocol, serial_link
-from sump_monitor.emailer import EmailQueue, SmtpSettings
-from sump_monitor.messages import alert_text, log_line
 from sump_monitor.monitor import LOST, OK, WAITING, Monitor
 
 KEY = bytes(range(32))
@@ -94,16 +89,6 @@ def test_lost_and_restored():
     assert ev.rebooted is True and ev.uptime_ms == 2000
 
 
-def test_restored_without_reboot_is_wifi_dropout():
-    m, c = make_monitor()
-    m.on_heartbeat(hb(0))
-    c.t += 100
-    m.tick()
-    _, [ev] = m.on_heartbeat(hb(1))
-    assert ev.rebooted is False
-    assert "WiFi" in alert_text(ev).detail
-
-
 def test_waiting_device_times_out():
     m, c = make_monitor()
     assert m.devices[MAC].state == WAITING
@@ -148,69 +133,6 @@ def test_brief_dip_does_not_warn():
         _, evs = m.on_heartbeat(hb(i, rssi=rssi))
         assert evs == []
         c.t += 10
-
-
-def test_messages():
-    m, c = make_monitor()
-    m.on_heartbeat(hb(0, up=3_600_000))
-    c.t += 95
-    [ev] = m.tick()
-    t = alert_text(ev)
-    assert t.title == "Sump pump controller: power/heartbeat lost"
-    tag, line = log_line(ev)
-    assert tag == "HEARTBEAT LOST" and "uptime 1h 00m 00s" in line
-    ev.test = True
-    assert alert_text(ev).title.startswith("[TEST] ")
-
-
-# ------------------------------------------------------------------ email queue
-
-def test_email_queue_retries_until_success(tmp_path):
-    calls, results = [], []
-    done = threading.Event()
-
-    def send(settings, subject, body):
-        calls.append(subject)
-        if len(calls) < 3:
-            raise OSError("network unreachable")
-
-    def on_result(ok, msg):
-        results.append((ok, msg))
-        if ok:
-            done.set()
-
-    path = tmp_path / "q.json"
-    q = EmailQueue(path, lambda: SmtpSettings("a@gmail.com", "pw", ["b@x.com"]), on_result, send,
-                   backoff_start=0.05, backoff_max=0.1)
-    q.enqueue("lost", "body")
-    assert json.loads(path.read_text())[0]["subject"] == "lost"
-    q.start()
-    assert done.wait(5)
-    q.stop()
-    assert [ok for ok, _ in results] == [False, False, True]
-    assert "internet may be down" in results[0][1]
-    assert json.loads(path.read_text()) == []
-
-
-def test_email_queue_persists_across_restart(tmp_path):
-    path = tmp_path / "q.json"
-    q = EmailQueue(path, lambda: SmtpSettings("", "", []), lambda ok, m: None)
-    q.enqueue("restored", "body")
-    q2 = EmailQueue(path, lambda: SmtpSettings("", "", []), lambda ok, m: None)
-    assert q2.pending() == 1
-
-
-def test_email_unconfigured_is_failure_not_drop(tmp_path):
-    results = []
-    got = threading.Event()
-    q = EmailQueue(tmp_path / "q.json", lambda: SmtpSettings("", "", []),
-                   lambda ok, m: (results.append((ok, m)), got.set()), backoff_start=10)
-    q.enqueue("lost", "x")
-    q.start()
-    assert got.wait(5)
-    q.stop()
-    assert results[0][0] is False and "not set" in results[0][1]
-    assert q.pending() == 1
 
 
 # ------------------------------------------------------------------ serial configure
@@ -291,3 +213,19 @@ def test_progress_parser():
     pp.feed("Wrote 1027312 bytes")
     pp.feed("Hard resetting via RTS pin...")
     assert pp.percent == 100
+
+
+def test_unverified_decode_and_no_counter_enforcement():
+    data = protocol.encode(hb(5, boot=3), b"some other key" * 2)
+    got = protocol.decode_unverified(data)
+    assert got.boot == 3 and got.seq == 5
+    c = Clock()
+    m = Monitor(clock=c.mono, wall=c.wall, enforce_counter=False)
+    m.add_device(MAC, "B", 30)
+    assert m.on_heartbeat(hb(5, boot=3))[0]
+    assert m.on_heartbeat(hb(0, boot=1))[0]          # settings erased → counter restarted; still shown
+
+
+def test_alert_delay_maps_to_grace():
+    from sump_monitor import cloud
+    assert cloud.grace_for(180) == 120 and cloud.grace_for(120) == 60 and cloud.grace_for(30) == 60

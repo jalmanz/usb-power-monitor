@@ -58,6 +58,7 @@ class DeviceState:
 @dataclass
 class Monitor:
     low_rssi_dbm: int = -80
+    enforce_counter: bool = True        # reject replayed/stale (boot, seq) counters
     clock: Callable[[], float] = time.monotonic
     wall: Callable[[], datetime] = datetime.now
     devices: dict[str, DeviceState] = field(default_factory=dict)
@@ -86,7 +87,7 @@ class Monitor:
         d = self.devices.get(hb.mac)
         if d is None:
             return False, []
-        if hb.counter <= d.last_counter:
+        if self.enforce_counter and hb.counter <= d.last_counter:
             d.rejected += 1
             return False, []
 

@@ -118,6 +118,15 @@ def decode(data: bytes, key_for_mac) -> Heartbeat:
     )
 
 
+def decode_unverified(data: bytes) -> Heartbeat:
+    """Parse a datagram without checking its signature (display/troubleshooting use only)."""
+    _payload, _sig, fields = split_packet(data)
+    name = fields.get("name")
+    return Heartbeat(mac=peek_mac(fields), name=name if isinstance(name, str) else "",
+                     uptime_ms=_int(fields, "up"), rssi=_int(fields, "rssi"), boot=_int(fields, "boot"),
+                     seq=_int(fields, "seq"), interval_s=_int(fields, "int"), threshold_s=_int(fields, "thr"))
+
+
 def encode(hb: Heartbeat, key: bytes) -> bytes:
     """Build a datagram the same way the firmware does (used by tests and tools/fake_device.py)."""
     payload = json.dumps(

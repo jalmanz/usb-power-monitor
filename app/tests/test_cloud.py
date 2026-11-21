@@ -36,6 +36,16 @@ def start_fake() -> tuple[FakeHC, object]:
 
         def _route(self, method):
             state.calls.append(f"{method} {self.path}")
+            if self.path.startswith("/ping/") and self.path.endswith("/fail"):
+                u = self.path.split("/")[2]
+                if u in state.checks:
+                    state.checks[u]["status"] = "down"
+                body = b"OK" if u in state.checks else b"not found"
+                self.send_response(200 if u in state.checks else 404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if self.headers.get("X-Api-Key") != KEY:
                 return self._send(401, {"error": "wrong api key"})
             n = int(self.headers.get("Content-Length") or 0)
@@ -105,7 +115,7 @@ def test_sync_creates_then_reuses(server):
     r = cloud.sync_device(hc(server), "Basement", 90, "", armed=True)
     assert r["created"] and r["ping_url"].startswith("https://hc-ping.com/")
     c = server.checks[r["uuid"]]
-    assert c["timeout"] == 60 and c["grace"] == 120 and c["name"] == "Sump pump “Basement”"
+    assert c["timeout"] == 60 and c["grace"] == 60 and c["name"] == "Sump pump “Basement”"
     r2 = cloud.sync_device(hc(server), "Basement", 90, r["uuid"], armed=True)
     assert not r2["created"] and r2["uuid"] == r["uuid"] and len(server.checks) == 1
 
@@ -114,7 +124,7 @@ def test_sync_updates_name_and_grace(server):
     r = cloud.sync_device(hc(server), "Basement", 90, "", armed=True)
     cloud.sync_device(hc(server), "Garage", 300, r["uuid"], armed=True)
     c = server.checks[r["uuid"]]
-    assert c["name"] == "Sump pump “Garage”" and c["grace"] == 300
+    assert c["name"] == "Sump pump “Garage”" and c["grace"] == 240
 
 
 def test_sync_pause_and_resume(server):
@@ -144,3 +154,12 @@ def test_unreachable():
 
 def test_delete_ignores_missing(server):
     hc(server).delete_check(str(uuidlib.uuid4()))
+
+
+def test_fail_ping_marks_down(server):
+    r = cloud.sync_device(hc(server), "B", 180, "", armed=True)
+    ping_base = server.base.replace("/api/v3", "/ping")
+    cloud.send_fail_ping(f"{ping_base}/{r['uuid']}", "test")
+    assert server.checks[r["uuid"]]["status"] == "down"
+    with pytest.raises(cloud.CloudError, match="refused"):
+        cloud.send_fail_ping(f"{ping_base}/{uuidlib.uuid4()}", "test")

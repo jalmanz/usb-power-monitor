@@ -1,6 +1,7 @@
 """Pretend to be a XIAO: send signed heartbeats on the LAN, for testing the app without hardware.
 
-    # 1. register a fake device with the app (do this while the app is NOT running)
+    # 1. add a fake device to the app (do this while the app is NOT running). It shows up in the
+    #    "Seen on this network" column; it has no healthchecks.io check, so it never alerts.
     python tools/fake_device.py --pair
     # 2. start the app, then run the fake device; Ctrl+C = "power loss"
     python tools/fake_device.py
@@ -48,16 +49,15 @@ def main() -> int:
                                                interval_s=a.interval,
                                                paired_at=datetime.now().isoformat(timespec="seconds"))
         config.save(cfg)
-        config.set_pairing_key(mac, key)
-        STATE.write_text(json.dumps({"boot": 1}))
+        STATE.write_text(json.dumps({"boot": 1, "key": key.hex()}))
         print(f"Paired {mac} in {config.config_path()}")
         return 0
 
-    key = config.get_pairing_key(mac)
-    if key is None:
-        print("Not paired; run with --pair first (with the app closed).")
+    if not STATE.exists():
+        print("Not added yet; run with --pair first (with the app closed).")
         return 1
-    state = json.loads(STATE.read_text()) if STATE.exists() else {"boot": 1}
+    state = json.loads(STATE.read_text())
+    key = bytes.fromhex(state["key"])
     if a.reboot:
         state["boot"] += 1
         STATE.write_text(json.dumps(state))

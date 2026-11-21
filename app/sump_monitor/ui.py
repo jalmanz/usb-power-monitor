@@ -1,4 +1,4 @@
-"""Qt widgets: main window, dialogs, tray icon, USB device detection."""
+"""Qt widgets: main window, dialogs, USB device detection."""
 from __future__ import annotations
 
 import secrets
@@ -7,22 +7,20 @@ import threading
 from datetime import datetime
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPixmap, QTextCursor
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
-    QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox,
     QSplitter,
-    QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import APP_DISPLAY_NAME, config, firmware_bundle, serial_link
 from . import cloud as cloud_mod
 from .protocol import fingerprint
-from .controller import SIMULATED_OUTAGE_S, Controller
-from .emailer import SmtpSettings, describe_error
+from .controller import Controller
 from .messages import fmt_duration, fmt_uptime
-from .monitor import LOST, OK, WAITING
-from .notify import desktop_notify
+from .monitor import OK
 
 GREEN, RED, GREY, AMBER = "#2e9d4f", "#d23c3c", "#8a8f98", "#d08a12"
 
@@ -151,108 +149,6 @@ class DeviceDetector(QObject):
 
 
 # ---------------------------------------------------------------- dialogs
-
-class SettingsDialog(QDialog):
-    def __init__(self, ctl: Controller, parent=None):
-        super().__init__(parent)
-        self.ctl = ctl
-        self.setWindowTitle("Settings")
-        self.setMinimumWidth(560)
-        form = QFormLayout()
-
-        self.recipients = QLineEdit(ctl.cfg.recipients)
-        self.recipients.setPlaceholderText("you@example.com, partner@example.com")
-        self.sender = QLineEdit(ctl.cfg.smtp_sender)
-        self.sender.setPlaceholderText("yourname@gmail.com")
-        self.password = QLineEdit()
-        self.password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.password.setPlaceholderText("Saved — leave blank to keep" if ctl.has_smtp_password()
-                                         else "16-character Gmail app password")
-        show = QCheckBox("Show")
-        show.toggled.connect(lambda on: self.password.setEchoMode(
-            QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
-        pw_row = QHBoxLayout()
-        pw_row.addWidget(self.password)
-        pw_row.addWidget(show)
-
-        help_link = QLabel('<a href="https://myaccount.google.com/apppasswords">Create a Gmail app password</a>'
-                           " (requires 2-Step Verification). Your normal Gmail password will not work.")
-        help_link.setOpenExternalLinks(True)
-        help_link.setWordWrap(True)
-
-        form.addRow("Send alerts to:", self.recipients)
-        form.addRow("Gmail sender address:", self.sender)
-        form.addRow("Gmail app password:", pw_row)
-        form.addRow("", help_link)
-        self.keep_awake = QCheckBox("Keep this computer awake (recommended)")
-        self.keep_awake.setChecked(ctl.cfg.keep_awake)
-        self.keep_awake.setToolTip("A sleeping computer cannot notice an outage or send alerts. "
-                                   "The screen can still turn off.")
-        form.addRow("", self.keep_awake)
-
-        self.test_btn = QPushButton("Send test email")
-        self.test_btn.clicked.connect(self._test)
-        self.test_status = QLabel("")
-        self.test_status.setWordWrap(True)
-        pending = ctl.emails.pending()
-        self.queue_label = QLabel(f"{pending} alert email(s) waiting to be sent." if pending else "")
-        retry = QPushButton("Retry queued emails now")
-        retry.setVisible(pending > 0)
-        retry.clicked.connect(lambda: (ctl.emails.retry_now(), self.queue_label.setText("Retrying…")))
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-
-        lay = QVBoxLayout(self)
-        lay.addLayout(form)
-        row = QHBoxLayout()
-        row.addWidget(self.test_btn)
-        row.addWidget(retry)
-        row.addStretch()
-        lay.addLayout(row)
-        lay.addWidget(self.test_status)
-        lay.addWidget(self.queue_label)
-        lay.addWidget(buttons)
-
-    def _password_value(self) -> str | None:
-        v = self.password.text().strip()
-        return v or None
-
-    def _test(self):
-        pw = self._password_value()
-        if pw is None:
-            same = self.sender.text().strip().lower() == self.ctl.cfg.smtp_sender.lower()
-            pw = (self.ctl.smtp_settings().password if same else config.get_smtp_password(self.sender.text())) or ""
-        settings = SmtpSettings(self.sender.text().strip(), pw,
-                                config.AppConfig(recipients=self.recipients.text()).recipient_list())
-        if (problem := settings.problem()):
-            self.test_status.setText(f"⚠ {problem}")
-            return
-        self.test_btn.setEnabled(False)
-        self.test_status.setText("Sending…")
-
-        def fail(msg):
-            self.test_btn.setEnabled(True)
-            self.test_status.setText(f"❌ Failed: {msg}")
-
-        def work():
-            try:
-                Controller.send_test_email(settings)
-            except Exception as e:  # noqa: BLE001
-                raise RuntimeError(describe_error(e)) from None
-
-        run_async(work,
-                  lambda _: (self.test_btn.setEnabled(True),
-                             self.test_status.setText(f"✅ Sent to {', '.join(settings.recipients)}. "
-                                                      "Check the inbox (and spam folder).")),
-                  fail)
-
-    def _save(self):
-        self.ctl.save_settings(self.recipients.text(), self.sender.text(), self._password_value(),
-                               self.keep_awake.isChecked())
-        self.accept()
-
 
 class FlashDialog(QDialog):
     """Installs the firmware bundled with the app onto a XIAO over USB (esptool in a child process)."""
@@ -426,21 +322,21 @@ class FlashDialog(QDialog):
 
 
 class CloudSetupDialog(QDialog):
-    """Step-by-step setup of healthchecks.io cloud check-in, written for non-technical users."""
+    """Step-by-step setup of healthchecks.io alerts, written for non-technical users."""
 
     def __init__(self, ctl: Controller, parent=None):
         super().__init__(parent)
         self.ctl = ctl
-        self.setWindowTitle("Cloud backup alerts")
+        self.setWindowTitle("Alerts (healthchecks.io)")
         self.setMinimumWidth(600)
         lay = QVBoxLayout(self)
 
         intro = QLabel(
-            "<h3>Get alerted even when the power or internet is out at home</h3>"
+            "<h3>Set up alerts</h3>"
             "Your sump monitor device checks in with the free <b>healthchecks.io</b> service every minute. "
-            "If the check-ins stop for about 3 minutes — because the sump pump controller lost power, "
-            "the <b>whole house</b> lost power, or the home internet is down — healthchecks.io emails you. "
-            "This works even when this computer is off or has no power.")
+            "If the check-ins stop — because the sump pump controller lost power, the <b>whole house</b> "
+            "lost power, or the home internet is down — healthchecks.io emails you, and emails again when "
+            "they resume. This computer does not need to stay on.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
@@ -450,7 +346,7 @@ class CloudSetupDialog(QDialog):
         self.connected_label = QLabel()
         self.connected_label.setWordWrap(True)
         self.connected_label.setOpenExternalLinks(True)
-        disconnect = QPushButton("Turn off cloud backup alerts…")
+        disconnect = QPushButton("Turn off alerts…")
         disconnect.clicked.connect(self._disconnect)
         row = QHBoxLayout()
         row.addStretch()
@@ -507,8 +403,9 @@ class CloudSetupDialog(QDialog):
             lines.append(f"• <b>{d.name}</b>: {cloud_text(self.ctl, d)}")
         need_usb = [d for d in devs if not d.cloud_on_device]
         text = ("✅ <b>Connected to healthchecks.io.</b> Alerts go to the email address of your "
-                "healthchecks.io account (manage them at "
-                "<a href='https://healthchecks.io/'>healthchecks.io</a>).<br><br>")
+                "healthchecks.io account. To alert more people, or to get phone push notifications "
+                "(free <i>ntfy</i> app), add them under <b>Integrations</b> at "
+                "<a href='https://healthchecks.io/'>healthchecks.io</a>.<br><br>")
         text += "<br>".join(lines) if lines else "No devices paired yet."
         if need_usb:
             text += ("<br><br><b>Last step:</b> plug each device marked “plug in” into this computer "
@@ -543,19 +440,21 @@ class CloudSetupDialog(QDialog):
 
     def _disconnect(self):
         if QMessageBox.question(
-                self, "Turn off cloud backup alerts",
-                "Stop cloud check-in alerts? This deletes the checks this app created on healthchecks.io. "
-                "Alerts while the power or internet is out will no longer be sent.") \
+                self, "Turn off alerts",
+                "Turn off alerts? This deletes the checks this app created on healthchecks.io, and no "
+                "alerts will be sent for any device.") \
                 == QMessageBox.StandardButton.Yes:
             self.ctl.cloud_disconnect()
-            self.status.setText("Cloud backup alerts are off.")
+            self.status.setText("Alerts are off.")
             self._refresh()
 
 
+
+
 def cloud_text(ctl: Controller, d) -> str:
-    """One-line cloud check-in status for a device."""
+    """One-line alert (healthchecks.io) status for a device."""
     if not ctl.cloud_enabled():
-        return "Off"
+        return "Alerts not set up"
     st = ctl.cloud_state.get(d.mac, {})
     if st.get("error"):
         return f"⚠ {st['error']}"
@@ -581,6 +480,16 @@ def cloud_text(ctl: Controller, d) -> str:
     }.get(status, "Checking…")
 
 
+def _alert_delay_box(value_s: int) -> QSpinBox:
+    box = QSpinBox()
+    box.setRange(2, 60)
+    box.setSuffix(" min")
+    box.setValue(max(2, min(60, round(value_s / 60))))
+    box.setToolTip("How long after the device's last check-in healthchecks.io alerts you. The device checks "
+                   "in every minute; 2 minutes is the shortest healthchecks.io allows.")
+    return box
+
+
 class EditDeviceDialog(QDialog):
     def __init__(self, ctl: Controller, mac: str, parent=None):
         super().__init__(parent)
@@ -589,18 +498,9 @@ class EditDeviceDialog(QDialog):
         form = QFormLayout(self)
         self.name = QLineEdit(d.name)
         self.name.setMaxLength(32)
-        self.threshold = QSpinBox()
-        # At least 3 heartbeats must be missed before alerting, or one dropped WiFi packet is an "outage".
-        self.threshold.setRange(max(10, 3 * d.interval_s), 3600)
-        self.threshold.setSuffix(" s")
-        self.threshold.setValue(max(d.threshold_s, 3 * d.interval_s))
-        self.threshold.setToolTip(f"Minimum {3 * d.interval_s} s: three missed heartbeats.")
+        self.alert_after = _alert_delay_box(d.threshold_s)
         form.addRow("Name:", self.name)
-        form.addRow("Alert after no heartbeat for:", self.threshold)
-        note = QLabel(f"Device sends a heartbeat every {d.interval_s} s. To change that, plug the device into "
-                      "this computer and use Configure device.")
-        note.setWordWrap(True)
-        form.addRow(note)
+        form.addRow("Alert after no check-in for:", self.alert_after)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -608,22 +508,27 @@ class EditDeviceDialog(QDialog):
 
 
 class ConfigureDeviceDialog(QDialog):
-    """Writes WiFi/name/timing/pairing key over USB serial, verifies by read-back, then pairs."""
+    """Writes WiFi / name / check-in address over USB serial, verifies by read-back, then adds the device."""
 
     def __init__(self, ctl: Controller, detector: DeviceDetector, port: str, hello: dict, parent=None):
         super().__init__(parent)
         self.ctl, self.detector, self.port, self.mac = ctl, detector, port, hello["mac"]
         self.link: serial_link.DeviceLink | None = None
         self._cancelled = False
-        self.setWindowTitle("Configure sump monitor device")
+        self._pass_set = False
+        self._old_ssid = ""
+        self.setWindowTitle("Set up sump monitor device")
         self.setMinimumWidth(500)
         detector.busy.add(port)
 
-        paired = self.mac in ctl.cfg.devices
+        known = self.mac in ctl.cfg.devices
         intro = QLabel(f"<b>Device {self.mac}</b> on {port}<br>"
-                       + ("Already paired with this computer — saving will update it and issue a new "
-                          "pairing key." if paired else "Not yet paired with this computer."))
+                       + ("Already added to this app — saving updates its settings." if known
+                          else "Enter the WiFi network it should use in the basement."))
         intro.setWordWrap(True)
+        if not ctl.cloud_enabled():
+            intro.setText(intro.text() + "<br><br><b>Note:</b> alerts aren't set up yet. You can do that "
+                          "afterwards with <b>Alerts…</b>; you'll then plug the device in once more.")
 
         form = QFormLayout()
         self.ssid = QLineEdit()
@@ -638,26 +543,19 @@ class ConfigureDeviceDialog(QDialog):
         pw_row = QHBoxLayout()
         pw_row.addWidget(self.password)
         pw_row.addWidget(show)
-        self.name = QLineEdit(ctl.cfg.devices[self.mac].name if paired else "Basement sump pump")
+        self.name = QLineEdit(ctl.cfg.devices[self.mac].name if known else "Basement sump pump")
         self.name.setMaxLength(32)
-        self.interval = QSpinBox()
-        self.interval.setRange(2, 300)
-        self.interval.setSuffix(" s")
-        self.interval.setValue(config.DEFAULT_INTERVAL_S)
-        self.threshold = QSpinBox()
-        self.threshold.setRange(10, 3600)
-        self.threshold.setSuffix(" s")
-        self.threshold.setValue(ctl.cfg.devices[self.mac].threshold_s if paired else config.DEFAULT_THRESHOLD_S)
+        self.alert_after = _alert_delay_box(ctl.cfg.devices[self.mac].threshold_s if known
+                                            else config.DEFAULT_THRESHOLD_S)
         form.addRow("WiFi network (SSID):", self.ssid)
         form.addRow("WiFi password:", pw_row)
         form.addRow("Device name:", self.name)
-        form.addRow("Heartbeat every:", self.interval)
-        form.addRow("Alert after no heartbeat for:", self.threshold)
+        form.addRow("Alert after no check-in for:", self.alert_after)
 
         self.status = QLabel("Reading current settings from the device…")
         self.status.setWordWrap(True)
         self.buttons = QDialogButtonBox()
-        self.save_btn = self.buttons.addButton("Write to device", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.save_btn = self.buttons.addButton("Save to device", QDialogButtonBox.ButtonRole.AcceptRole)
         self.close_btn = self.buttons.addButton(QDialogButtonBox.StandardButton.Close)
         self.save_btn.setEnabled(False)
         self.save_btn.clicked.connect(self._write)
@@ -668,10 +566,7 @@ class ConfigureDeviceDialog(QDialog):
         lay.addLayout(form)
         lay.addWidget(self.status)
         lay.addWidget(self.buttons)
-
         run_async(self._open_and_read, self._prefill, self._open_failed)
-
-    # -- device I/O (worker threads)
 
     def _open_and_read(self):
         self.link, _ = serial_link.open_device(self.port)
@@ -682,15 +577,11 @@ class ConfigureDeviceDialog(QDialog):
             self.ssid.setText(info["ssid"])
         if info.get("pass_set"):
             self.password.setPlaceholderText("Leave blank to keep the current password")
-        if info.get("int"):
-            self.interval.setValue(int(info["int"]))
-        if self.mac not in self.ctl.cfg.devices:
-            if info.get("name") and info["name"] != "Sump pump controller":
-                self.name.setText(info["name"])
-            if info.get("thr"):
-                self.threshold.setValue(int(info["thr"]))
+        if self.mac not in self.ctl.cfg.devices and info.get("name") and info["name"] != "Sump pump controller":
+            self.name.setText(info["name"])
         self._pass_set = bool(info.get("pass_set"))
         self._old_ssid = info.get("ssid", "")
+        self._interval = int(info.get("int") or config.DEFAULT_INTERVAL_S)
         self.status.setText(f"Device WiFi status: {info.get('wifi')}." + (
             f" IP {info['ip']}, signal {rssi_text(info.get('rssi'))}." if info.get("ip") else ""))
         self.save_btn.setEnabled(True)
@@ -701,7 +592,8 @@ class ConfigureDeviceDialog(QDialog):
     def _write(self):
         ssid, name = self.ssid.text().strip(), self.name.text().strip()
         pw = self.password.text()
-        interval, threshold = self.interval.value(), self.threshold.value()
+        alert_after = self.alert_after.value() * 60
+        interval = getattr(self, "_interval", config.DEFAULT_INTERVAL_S)
         err = None
         if not ssid:
             err = "Enter the WiFi network name."
@@ -709,9 +601,6 @@ class ConfigureDeviceDialog(QDialog):
             err = "Device name must be plain letters, numbers and punctuation."
         elif pw and not 8 <= len(pw) <= 63:
             err = "WiFi passwords are 8–63 characters."
-        elif threshold < 3 * interval:
-            err = (f"The alert delay should be at least 3× the heartbeat interval "
-                   f"({3 * interval} s) so a few lost packets don't cause false alarms.")
         if err:
             self.status.setText(f"⚠ {err}")
             return
@@ -720,27 +609,25 @@ class ConfigureDeviceDialog(QDialog):
                                     "password?") != QMessageBox.StandardButton.Yes:
                 return
         password: str | None = pw if (pw or not self._pass_set or ssid != self._old_ssid) else None
-        key = secrets.token_bytes(32)
+        key = secrets.token_bytes(32)      # signs its heartbeats; not stored on this computer
         self.save_btn.setEnabled(False)
-        self.status.setText("Writing settings and verifying…")
+        self.status.setText("Saving settings and verifying…")
 
         def work():
             assert self.link
-            cloud_res = self.ctl.cloud_prepare(self.mac, name, threshold)
+            cloud_res = self.ctl.cloud_prepare(self.mac, name, alert_after)
             if cloud_res.get("error"):
-                raise RuntimeError(f"cloud backup alerts: {cloud_res['error']}. Check your internet connection, "
-                                   "or turn cloud backup alerts off.")
+                raise RuntimeError(f"healthchecks.io: {cloud_res['error']}. Check your internet connection.")
             serial_link.configure(self.link, ssid=ssid, password=password, name=name,
-                                  interval_s=interval, threshold_s=threshold, key=key,
+                                  interval_s=interval, threshold_s=min(alert_after, 3600), key=key,
                                   ping_url=cloud_res.get("ping_url", ""))
             return cloud_res
 
         def written(cloud_res):
-            self.ctl.pair_device(self.mac, name, interval, threshold, key, cloud_res)
-            self.status.setText("✅ Settings saved and verified. Paired with this computer.\n"
-                                "Waiting for the device to join WiFi…")
+            self.ctl.pair_device(self.mac, name, interval, alert_after, cloud_res)
+            self.status.setText("✅ Settings saved and verified.\nWaiting for the device to join WiFi…")
             run_async(lambda: serial_link.wait_for_wifi(self.link, 30, lambda: self._cancelled),
-                      self._wifi_result, lambda m: self.status.setText(f"Saved and paired. ({m})"))
+                      self._wifi_result, lambda m: self.status.setText(f"Saved. ({m})"))
 
         def failed(msg):
             self.save_btn.setEnabled(True)
@@ -749,18 +636,18 @@ class ConfigureDeviceDialog(QDialog):
 
     def _wifi_result(self, info: dict):
         if info.get("wifi") == "connected":
+            alerts = ("\n✅ Alerts are set up for this device." if self.ctl.cloud_enabled() else
+                      "\n⚠ Alerts aren't set up yet: click Alerts… in the main window next.")
             self.status.setText(
-                f"✅ Saved, verified and paired.\n✅ Connected to WiFi: IP {info.get('ip')}, "
-                f"signal {rssi_text(info.get('rssi'))}."
-                + ("\n✅ Cloud backup alerts are set up on this device." if self.ctl.cloud_enabled() else "")
-                + "\n\nYou can now unplug the device and plug it into "
-                "the sump pump controller's USB port. Its heartbeat will appear in the main window.")
+                f"✅ Settings saved and verified.\n✅ Connected to WiFi: IP {info.get('ip')}, "
+                f"signal {rssi_text(info.get('rssi'))}.{alerts}\n\nYou can now unplug the device and plug it "
+                "into the sump pump controller's USB port.")
         else:
             self.status.setText(
-                "✅ Saved, verified and paired.\n⚠ The device has not joined WiFi yet. Check the network "
+                "✅ Settings saved and verified.\n⚠ The device has not joined WiFi yet. Check the network "
                 "name and password. The ESP32 only supports 2.4 GHz WiFi (not 5 GHz-only networks).")
         self.save_btn.setEnabled(True)
-        self.save_btn.setText("Write again")
+        self.save_btn.setText("Save again")
 
     def done(self, r):
         self._cancelled = True
@@ -774,16 +661,13 @@ class ConfigureDeviceDialog(QDialog):
 # ---------------------------------------------------------------- main window
 
 class MainWindow(QMainWindow):
-    COLS = ["Device", "Status", "WiFi signal", "Last heartbeat", "ESP32 uptime", "Cloud backup", "MAC"]
+    COLS = ["Device", "Alerts (healthchecks.io)", "Seen on this network", "WiFi signal", "Device uptime", "MAC"]
 
     def __init__(self, ctl: Controller):
         super().__init__()
         self.ctl = ctl
-        self.quitting = False
-        self._told_tray = False
-        self._popups: list[QMessageBox] = []
         self.setWindowTitle(APP_DISPLAY_NAME)
-        self.resize(900, 620)
+        self.resize(980, 620)
         self.icons = {k: make_icon(c) for k, c in (("ok", GREEN), ("lost", RED), ("off", GREY), ("wait", AMBER))}
         self.setWindowIcon(self.icons["ok"])
 
@@ -796,31 +680,28 @@ class MainWindow(QMainWindow):
         f.setPointSize(f.pointSize() + 2)
         f.setBold(True)
         self.arm_btn.setFont(f)
+        self.arm_btn.setToolTip("Disarming pauses the healthchecks.io checks, so no alerts are sent "
+                                "(for example during pump maintenance).")
         self.arm_btn.clicked.connect(self._toggle_armed)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
-        self.sim_btn = QPushButton("Simulate outage")
-        self.sim_btn.setToolTip(f"Sends a [TEST] 'lost' alert now and a 'restored' alert {SIMULATED_OUTAGE_S} s "
-                                "later: notification, popup, email and log.")
-        self.sim_btn.clicked.connect(self._simulate)
-        self.cfg_btn = QPushButton("Configure device…")
-        self.cfg_btn.clicked.connect(self._configure_clicked)
+        self.summary.setOpenExternalLinks(True)
+        self.test_btn = QPushButton("Send test alert")
+        self.test_btn.setToolTip("Makes healthchecks.io send a real DOWN alert for the selected device now; an "
+                                 "UP alert follows within a minute when the device checks in again.")
+        self.test_btn.clicked.connect(self._test_alert)
         fw_btn = QPushButton("Install firmware…")
         fw_btn.setToolTip("Install or update the sump monitor software on a XIAO connected by USB")
         fw_btn.clicked.connect(self._install_firmware_clicked)
-        cloud_btn = QPushButton("Cloud alerts…")
-        cloud_btn.setToolTip("Alerts that still work when the house loses power or internet")
-        cloud_btn.clicked.connect(lambda: CloudSetupDialog(ctl, self).exec())
-        settings_btn = QPushButton("Settings…")
-        settings_btn.clicked.connect(lambda: SettingsDialog(ctl, self).exec())
+        self.cfg_btn = QPushButton("Set up device…")
+        self.cfg_btn.clicked.connect(self._configure_clicked)
+        self.alerts_btn = QPushButton("Alerts…")
+        self.alerts_btn.clicked.connect(lambda: CloudSetupDialog(ctl, self).exec())
         top = QHBoxLayout()
         top.addWidget(self.arm_btn)
         top.addWidget(self.summary, 1)
-        top.addWidget(self.sim_btn)
-        top.addWidget(fw_btn)
-        top.addWidget(self.cfg_btn)
-        top.addWidget(cloud_btn)
-        top.addWidget(settings_btn)
+        for w in (self.test_btn, fw_btn, self.cfg_btn, self.alerts_btn):
+            top.addWidget(w)
 
         # -- device table
         self.table = QTableWidget(0, len(self.COLS))
@@ -835,7 +716,7 @@ class MainWindow(QMainWindow):
         self.table.doubleClicked.connect(self._edit_device)
         edit_btn = QPushButton("Edit…")
         edit_btn.clicked.connect(self._edit_device)
-        forget_btn = QPushButton("Forget device")
+        forget_btn = QPushButton("Remove device")
         forget_btn.clicked.connect(self._forget_device)
         self.unpaired_label = QLabel()
         self.unpaired_label.setWordWrap(True)
@@ -862,7 +743,7 @@ class MainWindow(QMainWindow):
         ll = QVBoxLayout(log_box)
         ll.setContentsMargins(0, 0, 0, 0)
         log_hdr = QHBoxLayout()
-        log_hdr.addWidget(QLabel(f"<b>Event log</b> — {config.log_path()}"), 1)
+        log_hdr.addWidget(QLabel("<b>Activity log</b> (while this app is open)"), 1)
         log_hdr.addWidget(open_folder)
         ll.addLayout(log_hdr)
         ll.addWidget(self.log_view)
@@ -870,30 +751,12 @@ class MainWindow(QMainWindow):
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(dev_box)
         split.addWidget(log_box)
-        split.setSizes([260, 340])
-
+        split.setSizes([300, 300])
         central = QWidget()
         cl = QVBoxLayout(central)
         cl.addLayout(top)
         cl.addWidget(split, 1)
         self.setCentralWidget(central)
-
-        # -- tray
-        self.tray = QSystemTrayIcon(self.icons["ok"], self)
-        menu = QMenu()
-        menu.addAction("Show window", self.bring_to_front)
-        self.tray_arm = QAction("Armed", menu, checkable=True)
-        self.tray_arm.triggered.connect(lambda on: ctl.set_armed(on))
-        menu.addAction(self.tray_arm)
-        menu.addAction("Simulate outage", self._simulate)
-        menu.addSeparator()
-        menu.addAction("Quit", self.quit)
-        self.tray.setContextMenu(menu)
-        self.tray.activated.connect(lambda reason: self.bring_to_front()
-                                    if reason == QSystemTrayIcon.ActivationReason.Trigger
-                                    and sys.platform != "darwin" else None)
-        if QSystemTrayIcon.isSystemTrayAvailable():
-            self.tray.show()
 
         # -- USB detection
         self.detector = DeviceDetector(self)
@@ -901,24 +764,14 @@ class MainWindow(QMainWindow):
         self.detector.unknown.connect(self._unknown_board)
 
         # -- controller signals
-        ctl.log.add_listener(self._log_line_threadsafe)
         self._log_bridge = _LogBridge()
-        self._log_bridge.line.connect(self._append_log)
+        self._log_bridge.line.connect(self.log_view.appendPlainText)
+        ctl.log.add_listener(self._log_bridge.line.emit)
         ctl.devices_changed.connect(self.refresh)
         ctl.armed_changed.connect(lambda _: self.refresh())
-        ctl.alert.connect(self._popup)
-        ctl.notify.connect(lambda t, m: desktop_notify(t, m, self.tray))
-        ctl.status.connect(lambda m: self.statusBar().showMessage(m, 0))
-        ctl.simulation_running.connect(lambda on: self.sim_btn.setEnabled(not on))
         ctl.cloud_changed.connect(self.refresh)
+        ctl.status.connect(lambda m: self.statusBar().showMessage(m, 0))
         self.refresh()
-
-    # -- log
-    def _log_line_threadsafe(self, line: str):
-        self._log_bridge.line.emit(line)
-
-    def _append_log(self, line: str):
-        self.log_view.appendPlainText(line)
 
     # -- refresh
     def refresh(self):
@@ -927,29 +780,32 @@ class MainWindow(QMainWindow):
         self.arm_btn.setChecked(armed)
         self.arm_btn.setText("● ARMED" if armed else "○ DISARMED")
         self.arm_btn.setStyleSheet(f"color: {GREEN if armed else GREY};")
-        self.tray_arm.setChecked(armed)
 
         devs = sorted(ctl.cfg.devices.values(), key=lambda d: d.name.lower())
         self.table.setRowCount(len(devs))
-        n_lost = n_wait = 0
+        n_down = n_pending = 0
         for row, d in enumerate(devs):
-            st = ctl.monitor.devices.get(d.mac)
-            state = st.state if st else WAITING
-            if d.mac in ctl.needs_repair:
-                status, color = "⚠ Re-pair needed: plug in by USB", AMBER
-            elif state == LOST:
-                n_lost += 1
-                status, color = "⚠ POWER/HEARTBEAT LOST", RED
-            elif state == OK:
-                status, color = "✔ OK", GREEN
+            ctext = cloud_text(ctl, d)
+            if ctext.startswith("⚠"):
+                n_down += 1
+                ccolor = RED
+            elif ctext.startswith("✔"):
+                ccolor = GREEN
             else:
-                n_wait += 1
-                status, color = "Waiting for first heartbeat…", AMBER
+                n_pending += 1
+                ccolor = AMBER if armed else GREY
+            st = ctl.monitor.devices.get(d.mac)
+            if st and st.last_seen_wall:
+                local = ("✔ " if st.state == OK else "Not heard for ") + \
+                    (ago(st.last_seen_wall) if st.state == OK
+                     else fmt_duration((datetime.now() - st.last_seen_wall).total_seconds()))
+                lcolor = GREEN if st.state == OK else AMBER
+            else:
+                local, lcolor = "Not seen since app opened", GREY
             low = st and st.rssi is not None and st.rssi < ctl.cfg.low_rssi_dbm
-            cells = [d.name, status, rssi_text(st.rssi if st else None),
-                     ago(st.last_seen_wall if st else None),
-                     fmt_uptime(st.last_uptime_ms) if st and st.last_uptime_ms is not None else "—",
-                     cloud_text(ctl, d), d.mac]
+            cells = [d.name, ctext, local, rssi_text(st.rssi if st else None),
+                     fmt_uptime(st.last_uptime_ms) if st and st.last_uptime_ms is not None else "—", d.mac]
+            colors = [None, ccolor, lcolor, AMBER if low else None, None, None]
             for col, text in enumerate(cells):
                 item = self.table.item(row, col)
                 if item is None:
@@ -957,64 +813,58 @@ class MainWindow(QMainWindow):
                     self.table.setItem(row, col, item)
                 item.setText(text)
                 item.setData(Qt.ItemDataRole.UserRole, d.mac)
-                fg = color if col == 1 else (AMBER if col == 2 and low else None)
-                if col == 5 and cells[5].startswith("⚠"):
-                    fg = RED
-                item.setForeground(QBrush(QColor(fg)) if fg else QBrush())
-            if st and st.rejected:
-                self.table.item(row, 1).setToolTip(f"{st.rejected} stale/replayed heartbeat(s) rejected")
+                item.setForeground(QBrush(QColor(colors[col])) if colors[col] else QBrush())
+            self.table.item(row, 2).setToolTip("Live heartbeats received on this computer's network. For "
+                                               "troubleshooting only; alerts come from healthchecks.io.")
 
-        if not devs:
-            summary = ("No devices paired yet. Plug the XIAO into this computer with a USB data cable "
-                       "to configure it.")
-        elif n_lost:
-            summary = f"<b style='color:{RED}'>{n_lost} device(s) not sending heartbeats.</b>"
-        elif n_wait:
-            summary = f"Waiting for heartbeats from {n_wait} device(s)…"
+        if not ctl.cloud_enabled():
+            summary = (f"<b style='color:{RED}'>Alerts are not set up.</b> Click <b>Alerts…</b> to connect "
+                       "a free healthchecks.io account.")
+        elif not devs:
+            summary = "No devices yet. Plug a XIAO ESP32-S3 into this computer with a USB data cable."
+        elif n_down:
+            summary = f"<b style='color:{RED}'>{n_down} device(s) need attention.</b>"
+        elif not armed:
+            summary = "Alerts are <b>disarmed</b> (paused): no alerts will be sent."
+        elif n_pending:
+            summary = f"Waiting for {n_pending} device(s) to check in…"
         else:
-            summary = f"<span style='color:{GREEN}'>All {len(devs)} device(s) OK.</span>"
-        if not armed:
-            summary += " Monitoring is <b>disarmed</b>: no alerts will be sent."
-        pending = ctl.emails.pending()
-        if pending:
-            summary += f" {pending} email(s) queued for retry."
-        if ctl.bad_signatures:
-            summary += f" {ctl.bad_signatures} packet(s) with bad signatures rejected."
+            summary = f"<span style='color:{GREEN}'>All {len(devs)} device(s) checking in. Alerts are on.</span>"
         self.summary.setText(summary)
+        self.alerts_btn.setText("Alerts…" if ctl.cloud_enabled() else "Set up alerts…")
 
         if ctl.unpaired:
             names = ", ".join(f"“{n}” ({mac})" for mac, (n, _ip, _t) in ctl.unpaired.items())
-            self.unpaired_label.setText(f"Unpaired monitor(s) on the network: {names}. Plug into this computer "
-                                        "via USB and configure to pair.")
+            self.unpaired_label.setText(f"Other sump monitor(s) on this network: {names}. Plug one in by USB to "
+                                        "add it here.")
         else:
             self.unpaired_label.setText("")
-        self.cfg_btn.setText("Configure device…" + (" ●" if self.detector.found else ""))
-
-        icon = self.icons["off"] if not armed else self.icons["lost"] if n_lost else \
-            self.icons["wait"] if n_wait or not devs else self.icons["ok"]
-        if self.tray.icon().cacheKey() != icon.cacheKey():
-            self.tray.setIcon(icon)
+        self.cfg_btn.setText("Set up device…" + (" ●" if self.detector.found else ""))
+        icon = self.icons["off"] if not armed else self.icons["lost"] if n_down else \
+            self.icons["wait"] if n_pending or not devs or not ctl.cloud_enabled() else self.icons["ok"]
+        if self.windowIcon().cacheKey() != icon.cacheKey():
             self.setWindowIcon(icon)
-        self.tray.setToolTip(f"{APP_DISPLAY_NAME} — " + ("disarmed" if not armed else
-                             f"{n_lost} lost" if n_lost else "all OK" if devs else "no devices"))
 
     # -- actions
     def _toggle_armed(self):
         want = self.arm_btn.isChecked()
         if not want and QMessageBox.question(
-                self, "Disarm?", "While disarmed, outages are not logged and no alerts are sent. Disarm?"
+                self, "Disarm?", "While disarmed, healthchecks.io is paused and sends no alerts. Disarm?"
         ) != QMessageBox.StandardButton.Yes:
             self.arm_btn.setChecked(True)
             return
         self.ctl.set_armed(want)
 
-    def _simulate(self):
-        err = self.ctl.simulate_outage()
+    def _test_alert(self):
+        mac = self._selected_mac()
+        if not mac:
+            QMessageBox.information(self, "Send test alert", "Select a device in the list first.")
+            return
+        err = self.ctl.send_test_alert(mac)
         if err:
-            QMessageBox.information(self, "Simulate outage", err)
+            QMessageBox.information(self, "Send test alert", err)
         else:
-            self.statusBar().showMessage(f"Simulated outage running: 'restored' alert in {SIMULATED_OUTAGE_S} s.",
-                                         SIMULATED_OUTAGE_S * 1000)
+            self.statusBar().showMessage("Sending test alert…")
 
     def _selected_mac(self) -> str | None:
         rows = self.table.selectionModel().selectedRows()
@@ -1031,15 +881,16 @@ class MainWindow(QMainWindow):
         dlg = EditDeviceDialog(self.ctl, mac, self)
         if dlg.exec():
             self.ctl.update_device(mac, dlg.name.text().strip() or self.ctl.cfg.devices[mac].name,
-                                   dlg.threshold.value())
+                                   dlg.alert_after.value() * 60)
 
     def _forget_device(self):
         mac = self._selected_mac()
         if not mac:
             return
         name = self.ctl.cfg.devices[mac].name
-        if QMessageBox.question(self, "Forget device", f"Stop monitoring “{name}” ({mac}) and delete its "
-                                "pairing key? You can pair it again over USB.") == QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Remove device", f"Remove “{name}” ({mac})? Its healthchecks.io check is "
+                                "deleted and no more alerts are sent for it. You can add it again over USB.") \
+                == QMessageBox.StandardButton.Yes:
             self.ctl.forget_device(mac)
 
     def _flash(self, port: str, current_version: int | None) -> None:
@@ -1087,8 +938,8 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(
                 self, "Firmware update",
                 f"The sump monitor on {port} has firmware version {ver}. This app includes version "
-                f"{bundle.version}, which is needed to change its settings and for cloud backup alerts.\n\n"
-                "Update it now? Its WiFi settings and pairing are kept.") == QMessageBox.StandardButton.Yes:
+                f"{bundle.version}, which is needed for alerts and to change its settings.\n\n"
+                "Update it now? Its WiFi settings are kept.") == QMessageBox.StandardButton.Yes:
             self._flash(port, ver)
         return True
 
@@ -1097,27 +948,27 @@ class MainWindow(QMainWindow):
         if self._needs_update(port, hello):
             return
         mac = hello["mac"]
-        paired = mac in self.ctl.cfg.devices
+        known = mac in self.ctl.cfg.devices
         configured = hello.get("configured")
-        if paired and configured and self.ctl.cloud_enabled():
+        if known and configured and self.ctl.cloud_enabled():
             d = self.ctl.cfg.devices[mac]
             if not d.cloud_ping_url or hello.get("ping_fp") != fingerprint(d.cloud_ping_url.encode()):
                 self.bring_to_front()
                 if QMessageBox.question(
-                        self, "Finish cloud backup alerts",
-                        f"“{d.name}” is connected by USB. Turn on cloud backup alerts for it now? "
-                        "This takes a few seconds.") == QMessageBox.StandardButton.Yes:
+                        self, "Finish alert setup",
+                        f"“{d.name}” is connected by USB. Turn on alerts for it now? This takes a few seconds."
+                ) == QMessageBox.StandardButton.Yes:
                     self._enable_cloud_on(port, mac)
                 return
-        if quiet and paired and configured and mac not in self.ctl.needs_repair:
+        if quiet and known and configured:
             return
-        if paired and configured:
-            text = (f"Sump monitor device {mac} (“{self.ctl.cfg.devices[mac].name}”) is connected by USB."
-                    "\n\nIt is already configured and paired. Change its settings?")
+        if known and configured:
+            text = (f"Sump monitor “{self.ctl.cfg.devices[mac].name}” ({mac}) is connected by USB.\n\n"
+                    "Change its settings?")
         else:
             text = (f"A sump monitor device ({mac}) was connected by USB.\n\n"
-                    + ("It needs WiFi settings." if not configured else "It is not paired with this computer yet.")
-                    + " Configure it now?")
+                    + ("It needs WiFi settings." if not configured else "It hasn't been added to this app yet.")
+                    + " Set it up now?")
         self.bring_to_front()
         if QMessageBox.question(self, "Device connected", text) == QMessageBox.StandardButton.Yes:
             self._open_configure(port, hello)
@@ -1125,7 +976,7 @@ class MainWindow(QMainWindow):
     def _enable_cloud_on(self, port: str, mac: str):
         d = self.ctl.cfg.devices[mac]
         self.detector.busy.add(port)
-        self.statusBar().showMessage(f"Setting up cloud backup alerts on “{d.name}”…")
+        self.statusBar().showMessage(f"Setting up alerts on “{d.name}”…")
 
         def work():
             res = self.ctl.cloud_prepare(mac, d.name, d.threshold_s)
@@ -1142,14 +993,13 @@ class MainWindow(QMainWindow):
             self.detector.busy.discard(port)
             self.ctl.cloud_mark_on_device(mac, res)
             self.statusBar().showMessage("")
-            QMessageBox.information(self, "Cloud backup alerts",
-                                    f"✅ Cloud backup alerts are on for “{d.name}”. You can unplug it "
-                                    "and put it back on the sump pump controller.")
+            QMessageBox.information(self, "Alerts", f"✅ Alerts are on for “{d.name}”. You can unplug it and "
+                                    "put it back on the sump pump controller.")
 
         def fail(msg):
             self.detector.busy.discard(port)
             self.statusBar().showMessage("")
-            QMessageBox.warning(self, "Cloud backup alerts", f"Could not finish the setup: {msg}\n\n"
+            QMessageBox.warning(self, "Alerts", f"Could not finish the setup: {msg}\n\n"
                                 "Unplug the device, plug it back in, and try again.")
         run_async(work, done, fail)
 
@@ -1158,17 +1008,18 @@ class MainWindow(QMainWindow):
         if not found:
             ports = serial_link.candidate_ports()
             QMessageBox.information(
-                self, "Configure device",
+                self, "Set up device",
                 "No sump monitor device found on USB.\n\nPlug the XIAO ESP32-S3 into this computer with a USB "
-                "data cable (some cables are charge-only). If it was just flashed, unplug and replug it."
-                + (f"\n\nESP32 ports seen but not responding: {', '.join(ports)}" if ports else ""))
+                "data cable (some cables are charge-only). A new XIAO needs its software installed first: "
+                "click Install firmware…"
+                + (f"\n\nESP32 boards seen without sump monitor software: {', '.join(ports)}" if ports else ""))
             self.detector.scan()
             return
         if len(found) == 1:
             port = next(iter(found))
         else:
             labels = [f"{p} — {h['mac']}" for p, h in found.items()]
-            choice, ok = QInputDialog.getItem(self, "Configure device", "Which device?", labels, 0, False)
+            choice, ok = QInputDialog.getItem(self, "Set up device", "Which device?", labels, 0, False)
             if not ok:
                 return
             port = list(found)[labels.index(choice)]
@@ -1179,49 +1030,10 @@ class MainWindow(QMainWindow):
             return
         ConfigureDeviceDialog(self.ctl, self.detector, port, hello, self).exec()
 
-    def _popup(self, title: str, text: str, is_lost: bool):
-        box = QMessageBox(QMessageBox.Icon.Critical if is_lost else QMessageBox.Icon.Information, title,
-                          f"{text}\n\n{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-                          QMessageBox.StandardButton.Ok, self)
-        box.setWindowModality(Qt.WindowModality.NonModal)
-        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        box.finished.connect(lambda _=None, b=box: self._popups.remove(b) if b in self._popups else None)
-        self._popups.append(box)
-        self.bring_to_front()
-        box.show()
-        box.raise_()
-        box.activateWindow()
-
-    # -- window / tray
     def bring_to_front(self):
         self.showNormal()
         self.raise_()
         self.activateWindow()
-
-    def closeEvent(self, event):
-        if self.quitting or not self.tray.isVisible():
-            if not self.quitting and QMessageBox.question(
-                    self, "Quit?", "Quitting stops monitoring. Quit anyway?") != QMessageBox.StandardButton.Yes:
-                event.ignore()
-                return
-            event.accept()
-            return
-        event.ignore()
-        self.hide()
-        if not self._told_tray:
-            self._told_tray = True
-            where = "menu bar" if sys.platform == "darwin" else "system tray (near the clock)"
-            self.tray.showMessage(APP_DISPLAY_NAME, f"Still monitoring in the background. Use the {where} icon "
-                                  "to reopen or quit.", QSystemTrayIcon.MessageIcon.Information, 8000)
-
-    def quit(self):
-        if QMessageBox.question(self, "Quit?", "Quitting stops monitoring the sump pump. Quit anyway?") \
-                != QMessageBox.StandardButton.Yes:
-            return
-        self.quitting = True
-        self.close()
-        from PySide6.QtWidgets import QApplication
-        QApplication.quit()
 
 
 class _LogBridge(QObject):
