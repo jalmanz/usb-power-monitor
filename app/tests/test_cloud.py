@@ -58,7 +58,8 @@ def start_fake() -> tuple[FakeHC, object]:
                     return self._send(403, {"error": "The account has hit its check limit."})
                 u = str(uuidlib.uuid4())
                 state.checks[u] = {"uuid": u, "ping_url": f"https://hc-ping.com/{u}", "status": "new",
-                                   "last_ping": None, **{k: body[k] for k in ("name", "timeout", "grace")}}
+                                   "last_ping": None,
+                                   **{k: body[k] for k in ("name", "timeout", "grace", "desc", "tags")}}
                 return self._send(201, state.checks[u])
             if len(parts) >= 2 and parts[0] == "checks":
                 c = state.checks.get(parts[1])
@@ -70,7 +71,7 @@ def start_fake() -> tuple[FakeHC, object]:
                 if method == "GET":
                     return self._send(200, c)
                 if method == "POST":
-                    c.update({k: v for k, v in body.items() if k in ("name", "grace", "timeout")})
+                    c.update({k: v for k, v in body.items() if k in ("name", "grace", "timeout", "desc", "tags")})
                     return self._send(200, c)
                 if method == "DELETE":
                     return self._send(200, state.checks.pop(parts[1]))
@@ -163,3 +164,11 @@ def test_fail_ping_marks_down(server):
     assert server.checks[r["uuid"]]["status"] == "down"
     with pytest.raises(cloud.CloudError, match="refused"):
         cloud.send_fail_ping(f"{ping_base}/{uuidlib.uuid4()}", "test")
+
+
+def test_sync_refreshes_old_description_and_tags(server):
+    r = cloud.sync_device(hc(server), "B", 180, "", armed=True)
+    server.checks[r["uuid"]].update(desc="Sump Pump Monitor cloud check-in…", tags="sump-pump-monitor")
+    cloud.sync_device(hc(server), "B", 180, r["uuid"], armed=True)
+    c = server.checks[r["uuid"]]
+    assert c["desc"] == cloud.CHECK_DESC and c["tags"] == "usb-power-monitor" and "Sump" not in c["desc"]

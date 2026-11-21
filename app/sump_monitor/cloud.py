@@ -47,6 +47,9 @@ def send_fail_ping(ping_url: str, body: str, timeout: float = 20) -> None:
         raise CloudError(f"healthchecks.io replied “{reply}”")
 
 
+CHECK_TAGS = "usb-power-monitor"
+
+
 def check_name(device_name: str) -> str:
     return f"USB Power Monitor: {device_name}"[:100]
 
@@ -96,7 +99,7 @@ class Healthchecks:
 
     def create_check(self, name: str, threshold_s: int) -> dict:
         return self._call("POST", "/checks/", {
-            "name": name, "desc": CHECK_DESC, "tags": "sump-pump-monitor",
+            "name": name, "desc": CHECK_DESC, "tags": CHECK_TAGS,
             "timeout": PING_INTERVAL_S, "grace": grace_for(threshold_s),
             "channels": "*", "manual_resume": True,
         })
@@ -138,7 +141,9 @@ def sync_device(hc: Healthchecks, name: str, threshold_s: int, uuid: str, armed:
         if created:
             chk = hc.create_check(check_name(name), threshold_s)
         uuid, ping_url = chk["uuid"], chk["ping_url"]
-        want = {"name": check_name(name), "grace": grace_for(threshold_s), "timeout": PING_INTERVAL_S}
+        # Everything the app sets is kept in sync, so wording changes in new versions reach old checks.
+        want = {"name": check_name(name), "grace": grace_for(threshold_s), "timeout": PING_INTERVAL_S,
+                "desc": CHECK_DESC, "tags": CHECK_TAGS}
         if any(chk.get(k) != v for k, v in want.items()):
             chk = hc.update_check(uuid, **want)
         paused = chk.get("status") == "paused"
