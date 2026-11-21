@@ -34,6 +34,9 @@ Your computer does **not** need to stay on for alerts to work.
    └─────────────────┘
 ```
 
+A step-by-step user manual for households (Mac and Windows, from scratch) is in
+[`MANUAL.txt`](MANUAL.txt).
+
 ## Contents
 
 - [What you need](#what-you-need)

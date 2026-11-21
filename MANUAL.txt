@@ -1,0 +1,680 @@
+===============================================================================
+                       USB POWER MONITOR - USER MANUAL
+===============================================================================
+Updated November 21, 2026
+
+
+CONTENTS
+
+   1. Overview
+   2. What you need
+   3. Part 1 (Mac): Install the app
+   4. Part 1 (Windows): Install the app
+   5. Part 2: Set up alerts
+   6. Part 3: Add a monitor device
+   7. Part 4: Install at the sump pump and test
+   8. Everyday use
+   9. When you get an alert
+  10. Troubleshooting
+  11. Appendix: Preparing the software to give to someone
+
+
+===============================================================================
+1. OVERVIEW
+===============================================================================
+
+USB Power Monitor emails you, or sends a phone notification, within a few
+minutes of the equipment it is plugged into losing power, such as a sump pump
+controller. It works even when the whole house loses power.
+
+The system has three parts:
+
+  * The monitor device. A small Seeed XIAO ESP32-S3 board plugs into the USB
+    port on your sump pump controller and joins your home WiFi. While the
+    controller has power, the device checks in over the internet once a
+    minute.
+
+  * healthchecks.io. A free online monitoring service. If the device stops
+    checking in, healthchecks.io sends you a DOWN alert. When check-ins
+    resume, it sends an UP alert.
+
+  * The USB Power Monitor app. A program for Mac or Windows. You use it to set
+    up the device, connect healthchecks.io, pause and resume alerts, and check
+    that everything is working.
+
+How the parts connect:
+
+    +--------------------------------------+
+    | Equipment with a USB port            |
+    | (for example a sump pump controller) |
+    |                                      |
+    |     +--------------------------+     |
+    |     | Monitor device           |     |
+    |     | XIAO ESP32-S3, on WiFi   |     |
+    |     +------------+-------------+     |
+    +------------------|-------------------+
+                       |
+                       | checks in every 60 seconds over the internet
+                       v
+              +-------------------+               +---------------------+
+              | healthchecks.io   |  DOWN and UP  | You                 |
+              | (free service)    |-------------->| email or phone app  |
+              +-------------------+    alerts     +---------------------+
+                       ^
+                       | arm, disarm, status
+                       |
+              +--------+----------------+
+              | USB Power Monitor app   |  connects to the device by USB
+              | (Mac or Windows)        |  cable for setup only
+              +-------------------------+
+
+Your computer does not need to stay on. Alerts come from healthchecks.io's
+servers, so they still reach you when your computer is off, the house has no
+power, or you are away. You only need the app for setup, changes and
+troubleshooting.
+
+One limitation: healthchecks.io only knows the device stopped checking in. It
+cannot tell a power cut from an internet outage, so an internet outage also
+sends a DOWN alert.
+
+
+===============================================================================
+2. WHAT YOU NEED
+===============================================================================
+
+You need one monitor device per sump pump, a USB-C data cable, a computer for
+setup, and an email address.
+
+  Seeed Studio XIAO ESP32-S3
+      One per sump pump. The plain and "Sense" versions both work. Keep its
+      small stick-on antenna attached; basements often have weak WiFi.
+
+  USB-C DATA cable
+      Some cables only charge and carry no data. If the computer never
+      notices the device, try another cable.
+
+  Home WiFi, 2.4 GHz, with internet
+      The device cannot use 5 GHz-only networks. Most home routers offer both
+      bands under one name, which works. Guest networks usually work.
+
+  A Mac or Windows PC
+      macOS 12 or newer, or Windows 10 or 11. Needed only for setup and
+      changes.
+
+  An email address
+      Alerts are sent here. You will create a free healthchecks.io account
+      with it.
+
+  The USB Power Monitor software
+      On a Mac: the "USB Power Monitor" app. On Windows: the "sump-monitor"
+      folder. Get it from whoever gave you this manual.
+
+The sump pump controller must have a USB port that supplies power. The device
+takes power from it but sends no data to the controller.
+
+
+===============================================================================
+3. PART 1 (MAC): INSTALL THE APP
+===============================================================================
+
+On a Mac you copy one app into your Applications folder, then approve it once.
+
+  1. If the app came in a .zip file, double-click the zip to unpack it.
+
+  2. Drag "USB Power Monitor" into your Applications folder.
+
+  3. Open Applications and double-click "USB Power Monitor".
+
+  4. macOS will probably block it the first time, because the app is not from
+     the App Store. To allow it:
+
+       - macOS 15 (Sequoia) or newer: click Done on the warning. Open
+         System Settings > Privacy & Security and scroll down to the message
+         about USB Power Monitor. Click "Open Anyway", enter your Mac
+         password, then click "Open Anyway" again.
+
+       - macOS 12 to 14: right-click (or Control-click) the app, choose Open,
+         then click Open.
+
+  5. The USB Power Monitor window appears. You only need step 4 once.
+
+To keep it handy, right-click its icon in the Dock and choose
+Options > Keep in Dock.
+
+PROMPTS YOU MAY SEE
+
+  "USB Power Monitor would like to find devices on your local network"
+      Click Allow. It lets the app show whether it can see your device on
+      your WiFi.
+
+  "USB Power Monitor wants to use your confidential information stored in
+   ... your keychain"
+      Appears after you set up alerts (Part 2). Enter your Mac login password
+      and click "Always Allow". If the password is not accepted, click Deny;
+      alerts still work, see Troubleshooting.
+
+The keychain prompt appears once more after each new version of the app.
+
+
+===============================================================================
+4. PART 1 (WINDOWS): INSTALL THE APP
+===============================================================================
+
+On Windows you install Python once, run a setup file once, then start the app
+from a shortcut.
+
+STEP 1: INSTALL PYTHON (ONE TIME)
+
+  1. Go to https://www.python.org/downloads/ and click the yellow
+     "Download Python" button.
+
+  2. Open the downloaded installer.
+
+  3. On the first screen, TICK "Add python.exe to PATH" at the bottom.
+     This is important.
+
+  4. Click "Install Now" and wait for "Setup was successful", then click
+     Close.
+
+STEP 2: SET UP USB POWER MONITOR (ONE TIME)
+
+  1. Copy the "sump-monitor" folder you were given to your Documents folder.
+     If it came as a .zip file, right-click it and choose "Extract All"
+     first.
+
+  2. Open "sump-monitor", then the "app" folder inside it.
+
+  3. Double-click "setup-windows.bat". If Windows shows "Windows protected
+     your PC", click "More info", then "Run anyway".
+
+  4. A black window shows progress for a few minutes. Wait for
+     "Setup complete", then press any key to close it.
+
+STEP 3: START THE APP
+
+  1. In the same "app" folder, double-click "run-windows.bat". The USB Power
+     Monitor window opens.
+
+  2. For a desktop shortcut: right-click "run-windows.bat", choose
+     Show more options > Send to > Desktop (create shortcut).
+
+If you were given "USB Power Monitor.exe" instead of the sump-monitor folder,
+skip Steps 1 and 2. Double-click "USB Power Monitor.exe". If "Windows
+protected your PC" appears, click More info > Run anyway.
+
+PROMPTS YOU MAY SEE
+
+  Windows Defender Firewall: "Allow Python (or USB Power Monitor) on these
+  networks?"
+      Tick "Private networks" and click Allow. It lets the app show whether
+      it can see your device on your WiFi.
+
+Windows needs no extra driver for the device; Windows 10 and 11 recognise it
+automatically.
+
+
+===============================================================================
+5. PART 2: SET UP ALERTS
+===============================================================================
+
+Alerts need a free healthchecks.io account and one key copied from it into
+the app; this takes about 5 minutes. Do it before adding a device, so the
+device gets its alert setup in one go.
+
+In the app, click "Set up alerts...". The window lists the same three steps.
+
+STEP 1: CREATE A FREE HEALTHCHECKS.IO ACCOUNT
+
+  1. Click "Open healthchecks.io". Your web browser opens the healthchecks.io
+     home page.
+
+  2. Click "Sign Up" at the top right.
+
+  3. Enter the email address that should receive the alerts, and submit.
+
+  4. Open the email from healthchecks.io and click its sign-in link. Your
+     account is ready.
+
+STEP 2: COPY AN API KEY
+
+The API key lets the app create and manage the alerts in your account.
+
+  1. On healthchecks.io, open your project. It is called "My First Project"
+     unless you renamed it.
+
+  2. Click "Settings" at the top of the project page.
+
+  3. Under "API Access", click "Create API key".
+
+  4. Copy the REGULAR key, not the read-only one. Select it and press Cmd+C
+     (Mac) or Ctrl+C (Windows).
+
+STEP 3: CONNECT
+
+  1. Back in the app, paste the key into the box (Cmd+V or Ctrl+V).
+
+  2. Click Connect.
+
+  3. The app shows "Connected. Alerts will be sent via: email: ..." with your
+     address.
+
+If it says your project has no way to alert you, open "Integrations" on
+healthchecks.io, add "Email" with your address, then close and reopen
+"Alerts..." in the app.
+
+ALERTING MORE PEOPLE, OR YOUR PHONE
+
+Alerts go to your account's email address. To add more, open "Integrations"
+on healthchecks.io:
+
+  * More email addresses: add another Email integration for each person.
+
+  * Phone notifications: add "ntfy" and install the free ntfy app on your
+    phone. Alerts then appear as notifications.
+
+  * Telegram, Pushover and others are also listed there.
+
+Text messages and phone calls need a paid healthchecks.io plan. The free plan
+covers up to 20 devices.
+
+
+===============================================================================
+6. PART 3: ADD A MONITOR DEVICE
+===============================================================================
+
+You add each device by plugging it into the computer once; the app installs
+its software and gives it your WiFi details. Allow about 5 minutes per
+device. Keep the app open throughout.
+
+STEP 1: PLUG IT IN
+
+Connect the XIAO to the computer with the USB-C data cable. Within a few
+seconds the app shows a message.
+
+STEP 2: INSTALL ITS SOFTWARE
+
+  * A new XIAO shows "An ESP32 board was connected ... install the software
+    on it now?" Click Yes, then Install.
+
+  * A XIAO with an older USB Power Monitor version shows "Firmware update ...
+    Update it now?" Click Yes, then Update. Its settings are kept.
+
+  * A XIAO that is already up to date skips straight to Step 3.
+
+A progress bar runs for about 30 seconds. Keep the device plugged in until it
+says "USB Power Monitor firmware version 2 is installed and running.", then
+click Close. Installing on a new board erases anything already on it.
+
+Nothing happens when you plug it in? Click "Install firmware..." at the top
+of the window.
+
+STEP 3: ENTER ITS SETTINGS
+
+The app then asks "Set it up now?" Click Yes and fill in:
+
+  WiFi network (SSID)
+      The name of the WiFi network the device will use in the basement.
+
+  WiFi password
+      That network's password. When changing other settings later, leave it
+      blank to keep the current one.
+
+  Device name
+      For example "Basement sump pump". Alerts use this name, so make each
+      device's name different.
+
+  Alert after no check-in for
+      3 min is the default; 2 min is the shortest. A longer delay avoids
+      alerts from brief internet glitches.
+
+Click "Save to device". The app saves the settings, reads them back to check
+them, creates the device's alert on healthchecks.io, and waits for the device
+to join WiFi. After 10 to 30 seconds you should see:
+
+  - Settings saved and verified.
+  - Connected to WiFi, with its signal strength.
+  - Alerts are set up for this device.
+
+Click Close. The device now appears in the app's device list.
+
+THE DEVICE'S LIGHT
+
+  Two quick blinks every 2 seconds .... Not set up yet
+  Slow blink, once a second ........... Connecting to WiFi
+  A short flash every 10 seconds ...... Connected and working
+
+
+===============================================================================
+7. PART 4: INSTALL AT THE SUMP PUMP AND TEST
+===============================================================================
+
+Plug the device into the sump pump controller's USB port, confirm it checks
+in, then send a test alert to prove alerts reach you.
+
+INSTALL THE DEVICE
+
+  1. Unplug the device from the computer.
+
+  2. Plug it into the USB port on the sump pump controller, using the same
+     cable or a short one.
+
+  3. Within about 10 seconds its light should flash briefly every 10
+     seconds.
+
+  4. In the app, within about 2 minutes, the device's "Alerts" column should
+     change to "Checking in".
+
+If the light keeps blinking slowly, the device cannot reach your WiFi from
+the basement. See Troubleshooting.
+
+SEND A TEST ALERT
+
+  1. In the app, click the device in the list.
+
+  2. Click "Send test alert".
+
+  3. Within a minute you should receive a DOWN email from healthchecks.io.
+     The first time, check your spam folder and mark it "Not spam".
+
+  4. Within about another minute, when the device checks in again, a second
+     UP email arrives.
+
+If both arrive, alerts work end to end. The app's Alerts column shows
+"DOWN - alert sent" briefly, then "Checking in" again.
+
+OPTIONAL: A REAL POWER TEST
+
+Unplug the sump pump controller, or just the device, and wait. The DOWN alert
+arrives after your alert delay plus up to one minute; with the 3-minute
+default, that is 3 to 4 minutes. Plug it back in to get the UP alert.
+
+Setup is complete. You can close the app; alerts keep working without it.
+
+
+===============================================================================
+8. EVERYDAY USE
+===============================================================================
+
+Day to day there is nothing to do: the device checks in on its own, and you
+open the app only to pause alerts, change something, or check on things.
+
+PAUSE ALERTS (ARM / DISARM)
+
+The large button at the top left switches alerts on and off for all devices.
+
+  * ARMED: alerts are on. This is the normal state.
+
+  * DISARMED: alerts are paused on healthchecks.io. Use this during pump
+    maintenance or when you deliberately unplug the controller.
+
+Your computer needs internet when you switch. Within a minute each device's
+Alerts column shows "Paused (disarmed)"; check it before you unplug anything.
+Remember to click the button again to re-arm afterwards.
+
+READING THE DEVICE LIST
+
+  Device
+      The name you gave it.
+
+  Alerts (healthchecks.io)
+      THE COLUMN THAT MATTERS. "Checking in" = protected. "DOWN" = an alert
+      was sent. "Paused" = disarmed. "Plug in by USB to finish setup" = see
+      Troubleshooting.
+
+  Seen on this network
+      Whether this computer can see the device on your WiFi right now.
+      Useful for troubleshooting only; it does not affect alerts.
+
+  WiFi signal
+      Signal strength in the basement. Orange means weak (below -80 dBm).
+
+  Device uptime
+      Time since the device last restarted. A short uptime after an alert
+      means it lost power.
+
+  MAC
+      The device's hardware ID.
+
+The message beside the Arm button summarises everything, for example
+"All 2 device(s) checking in. Alerts are on."
+
+RENAME, CHANGE THE ALERT DELAY, OR REMOVE A DEVICE
+
+  * Edit...: select the device, click "Edit...", change its name or alert
+    delay, and click Save.
+
+  * Remove device: select it and click "Remove device". Its alert is deleted
+    from healthchecks.io.
+
+  * Change its WiFi network: plug the device into the computer. Click Yes
+    when asked to change its settings, then enter the new network.
+
+ADD MORE DEVICES
+
+Repeat Parts 3 and 4 for each one, giving each a different name. The free
+plan covers up to 20 devices.
+
+ACTIVITY LOG
+
+The lower half of the window lists what happened while the app was open:
+arming, devices added, test alerts, and alerts seen. healthchecks.io keeps
+the full history; click a check on its website to see every check-in.
+
+
+===============================================================================
+9. WHEN YOU GET AN ALERT
+===============================================================================
+
+A DOWN alert means the device stopped checking in, so treat it as "the sump
+pump may have no power" until you know otherwise.
+
+WHAT THE ALERT LOOKS LIKE
+
+The email comes from healthchecks.io and names the device, for example:
+
+    "USB Power Monitor: Basement sump pump" is DOWN (success signal did not
+    arrive on time, grace time passed).
+
+The email also shows when the device last checked in, and its uptime and WiFi
+signal at that moment. An UP email follows when check-ins resume.
+
+WHAT SENDS AN ALERT
+
+  Sump pump controller loses power (tripped breaker, unplugged, failed
+  outlet)
+      Yes: DOWN after the alert delay plus up to 1 minute; UP when power
+      returns.
+
+  Whole house loses power
+      Yes, the same. Your phone receives it over mobile data.
+
+  Home internet goes down
+      Yes, DOWN. healthchecks.io cannot tell this from a power loss.
+
+  WiFi router off longer than the alert delay
+      Yes, DOWN.
+
+  Brief WiFi or internet hiccup, shorter than the alert delay
+      No.
+
+  Your computer is off or the app is closed
+      No; alerts do not depend on it.
+
+  Alerts are disarmed
+      No; paused.
+
+  You click "Send test alert"
+      Yes: a real DOWN, then UP within about a minute.
+
+WHAT TO DO
+
+  1. Check the sump pump. Make sure the controller has power: check its plug,
+     outlet, any GFCI reset button, and the breaker.
+
+  2. Not home? Ask someone nearby to check, especially during heavy rain.
+
+  3. Power is fine? It was probably the internet or WiFi. An UP alert arrives
+     when the connection returns.
+
+  4. Afterwards, the app's "Device uptime" column shows what happened. If the
+     uptime restarted around the time of the alert, the device lost power.
+     If not, it was the internet.
+
+POWER OUTAGES AND BATTERY BACKUP
+
+Alerts reach you during a whole-house outage with no extra equipment, because
+healthchecks.io notices the silence from its own servers.
+
+  * Optional: put your internet modem and WiFi router on a small battery
+    backup (UPS, about US$60 to $100). The internet then stays up during an
+    outage, so a DOWN alert means the pump itself lost power.
+
+  * A monitor only tells you about a problem. Sump pumps matter most in
+    storms, which is also when power fails, so consider a battery-backup or
+    water-powered backup sump pump.
+
+
+===============================================================================
+10. TROUBLESHOOTING
+===============================================================================
+
+Most problems are a charge-only USB cable, the wrong WiFi details, or weak
+basement WiFi.
+
+PROBLEM: Nothing happens when I plug the device in
+    Try a different USB-C cable; many only charge. Unplug and replug. On
+    Windows, open Device Manager > Ports: a "USB Serial Device (COMx)" should
+    appear. Close any other program that might be using the device.
+
+PROBLEM: Software install fails: "Could not start the installer on the board"
+    Unplug the XIAO. Hold its tiny B (BOOT) button while plugging it back in,
+    release it, then click "Try again".
+
+PROBLEM: "The device has not joined WiFi yet"
+    Re-enter the network name and password; both are case-sensitive. Make
+    sure the network is 2.4 GHz. Networks with a sign-in web page (like
+    hotels) do not work.
+
+PROBLEM: Light keeps blinking slowly at the sump pump
+    It cannot reach WiFi there. Move the router or add a WiFi extender or
+    mesh point nearer the basement. Make sure the antenna is attached.
+
+PROBLEM: Alerts column stays "Waiting for first check-in"
+    Wait 2 minutes. If "Seen on this network" shows the device, your WiFi
+    works but the internet does not. If neither shows it, the device is not
+    on WiFi; check its light.
+
+PROBLEM: Alerts column says "Plug in by USB to finish setup"
+    Plug that device into this computer and click Yes when asked to turn on
+    alerts. Happens when alerts were set up after the device was added.
+
+PROBLEM: Alerts column shows "... rejected the API key"
+    The key was deleted on healthchecks.io. Click Alerts... > Turn off
+    alerts, then connect again with a new key (Part 2), and plug each device
+    in once.
+
+PROBLEM: Mac: the app says the API key "could not be read from the keychain"
+    You clicked Deny on the keychain prompt. Alerts still work. To see their
+    status, quit and reopen the app and click "Always Allow" with your Mac
+    login password.
+
+PROBLEM: Mac: keychain prompt rejects my Mac password
+    Your keychain password differs from your login password. Click Deny;
+    alerts still work, but the app cannot show their status.
+
+PROBLEM: No alert emails arrive
+    Check spam and mark them "Not spam". On healthchecks.io, open the check
+    and make sure your Email integration is switched on for it.
+
+PROBLEM: Alerts with nothing wrong
+    Usually weak WiFi or an unreliable internet connection. Check the WiFi
+    signal column, or raise the alert delay with "Edit...".
+
+PROBLEM: "Seen on this network" says "Not seen", but alerts are fine
+    Harmless. The computer may be on a different network, or blocking it. On
+    Windows, set your network to Private in Settings > Network & Internet.
+
+PROBLEM: Windows: double-clicking run-windows.bat does nothing
+    Run setup-windows.bat first (Part 1). If setup said Python is not
+    installed, install Python with "Add python.exe to PATH" ticked.
+
+PROBLEM: "USB Power Monitor is already open"
+    It is already running. Look for its window on the taskbar or Dock.
+
+
+===============================================================================
+11. APPENDIX: PREPARING THE SOFTWARE TO GIVE TO SOMEONE
+===============================================================================
+
+This section is for whoever builds and hands out the software, not for the
+household using it. You need the "sump-monitor" project folder and Python
+3.10 or newer.
+
+ONE-TIME DEVELOPER SETUP
+
+In a terminal, in the project's "app" folder:
+
+    python3 -m venv .venv
+    .venv/bin/pip install -r requirements-dev.txt
+
+On Windows use:
+
+    py -3 -m venv .venv
+    .venv\Scripts\pip install -r requirements-dev.txt
+
+MAC: BUILD THE APP
+
+    .venv/bin/python tools/build_standalone.py
+
+This creates "dist/USB Power Monitor.app" (about 100 MB). The first build
+also creates a local signing certificate in its own keychain. To share it,
+zip it in a way that keeps the app intact:
+
+  ditto -c -k --keepParent "dist/USB Power Monitor.app" "USB Power Monitor.zip"
+
+Add --install to the build command to also copy the app into your own
+Applications folder. The app is not signed with an Apple Developer ID, which
+is why recipients see the "Open Anyway" step in Part 1.
+
+WINDOWS: TWO WAYS TO DISTRIBUTE
+
+  * The folder: give the "sump-monitor" folder without its .venv, build and
+    dist subfolders. The recipient installs Python and runs
+    setup-windows.bat (Part 1).
+
+  * A standalone program: on a Windows PC, run
+
+        .venv\Scripts\python tools\build_standalone.py
+
+    Zip and give the whole "dist\USB Power Monitor" folder; the recipient
+    runs "USB Power Monitor.exe" with no Python needed.
+
+The Windows version has not yet been tested on a Windows PC. Try the full
+setup on one before giving it to anyone.
+
+UPDATING THE DEVICE SOFTWARE
+
+The app carries the device software inside it. After changing anything in the
+"firmware" folder:
+
+  1. Raise SUMPMON_FW_VERSION in firmware/src/config.h.
+
+  2. Install PlatformIO (pip install platformio).
+
+  3. Run this in the "app" folder:
+
+         .venv/bin/python tools/update_firmware_bundle.py
+
+  4. Rebuild and redistribute the app.
+
+Devices with an older version are offered the update when plugged in; their
+settings are kept.
+
+CHECKS BEFORE YOU HAND IT OUT
+
+  * Run the tests: .venv/bin/python -m pytest (all should pass).
+
+  * Do Parts 2 to 4 of this manual once yourself with the build you are
+    giving out.
+
+===============================================================================
