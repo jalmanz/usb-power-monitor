@@ -30,8 +30,10 @@ class DeviceLink:
         self._ser.baudrate = 115200
         self._ser.timeout = 0.2
         self._ser.write_timeout = 2
-        # Keep DTR/RTS de-asserted: certain DTR/RTS sequences reset the ESP32-S3 into the bootloader.
-        self._ser.dtr = False
+        # ESP32-S3 USB-Serial/JTAG resets the chip while RTS is asserted and DTR is not. macOS asserts
+        # both on open and pyserial then applies DTR before RTS, so DTR=False/RTS=False passes through
+        # the reset state and reboots the device on every open. DTR=True/RTS=False never does.
+        self._ser.dtr = True
         self._ser.rts = False
         self._ser.open()
         time.sleep(0.2)
@@ -95,13 +97,11 @@ def open_device(port: str, attempts: int = 3) -> tuple[DeviceLink, dict]:
     last: Exception | None = None
     link = DeviceLink(port)
     try:
-        for i in range(attempts):
+        for _ in range(attempts):
             try:
                 return link, link.hello()
             except DeviceError as e:
                 last = e
-                if i == attempts - 2:
-                    link._ser.dtr = True     # some USB stacks only deliver data with DTR asserted
     except Exception:
         link.close()
         raise
