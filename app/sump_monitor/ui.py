@@ -404,9 +404,11 @@ class EditDeviceDialog(QDialog):
         self.name = QLineEdit(d.name)
         self.name.setMaxLength(32)
         self.threshold = QSpinBox()
-        self.threshold.setRange(10, 3600)
+        # At least 3 heartbeats must be missed before alerting, or one dropped WiFi packet is an "outage".
+        self.threshold.setRange(max(10, 3 * d.interval_s), 3600)
         self.threshold.setSuffix(" s")
-        self.threshold.setValue(d.threshold_s)
+        self.threshold.setValue(max(d.threshold_s, 3 * d.interval_s))
+        self.threshold.setToolTip(f"Minimum {3 * d.interval_s} s: three missed heartbeats.")
         form.addRow("Name:", self.name)
         form.addRow("Alert after no heartbeat for:", self.threshold)
         note = QLabel(f"Device sends a heartbeat every {d.interval_s} s. To change that, plug the device into "
