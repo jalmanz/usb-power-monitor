@@ -115,7 +115,7 @@ def test_sync_creates_then_reuses(server):
     r = cloud.sync_device(hc(server), "Basement", 90, "", armed=True)
     assert r["created"] and r["ping_url"].startswith("https://hc-ping.com/")
     c = server.checks[r["uuid"]]
-    assert c["timeout"] == 60 and c["grace"] == 60 and c["name"] == "Sump pump “Basement”"
+    assert c["timeout"] == 60 and c["grace"] == 60 and c["name"] == "USB Power Monitor: Basement"
     r2 = cloud.sync_device(hc(server), "Basement", 90, r["uuid"], armed=True)
     assert not r2["created"] and r2["uuid"] == r["uuid"] and len(server.checks) == 1
 
@@ -124,7 +124,7 @@ def test_sync_updates_name_and_grace(server):
     r = cloud.sync_device(hc(server), "Basement", 90, "", armed=True)
     cloud.sync_device(hc(server), "Garage", 300, r["uuid"], armed=True)
     c = server.checks[r["uuid"]]
-    assert c["name"] == "Sump pump “Garage”" and c["grace"] == 240
+    assert c["name"] == "USB Power Monitor: Garage" and c["grace"] == 240
 
 
 def test_sync_pause_and_resume(server):

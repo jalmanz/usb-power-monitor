@@ -184,7 +184,7 @@ class Controller(QObject):
 
         def work():
             try:
-                cloud.send_fail_ping(url, "Test alert sent from the Sump Pump Monitor app")
+                cloud.send_fail_ping(url, "Test alert sent from the USB Power Monitor app")
                 self._bridge.test_result.emit(mac, "")
             except cloud.CloudError as e:
                 self._bridge.test_result.emit(mac, str(e))

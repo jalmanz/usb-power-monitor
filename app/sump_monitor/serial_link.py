@@ -82,7 +82,7 @@ class DeviceLink:
     def hello(self) -> dict:
         resp = self.command("hello", timeout=1.5)
         if resp.get("fw") != FW_NAME:
-            raise DeviceError("not a sump monitor device")
+            raise DeviceError("not a USB Power Monitor device")
         resp["mac"] = normalize_mac(resp["mac"])
         return resp
 

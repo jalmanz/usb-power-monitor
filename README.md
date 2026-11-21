@@ -1,17 +1,18 @@
-# Sump Pump Power Monitor
+# USB Power Monitor
 
-Get an email (or a phone notification) when your sump pump controller loses power, including during a
-whole-house power outage.
+Get an email (or a phone notification) when equipment with a USB port loses power, including during a
+whole-house power outage. It was built for sump pump controllers, and works with anything whose USB port
+is powered when the equipment is on.
 
-A small **Seeed XIAO ESP32-S3** board plugs into the USB port on the sump pump controller and connects
-to your home WiFi. Every minute it **checks in** with **healthchecks.io**, a free monitoring service. If
+A small **Seeed XIAO ESP32-S3** board plugs into the equipment's USB port (for example a sump pump
+controller) and connects to your home WiFi. Every minute it **checks in** with **healthchecks.io**, a free monitoring service. If
 the check-ins stop, healthchecks.io emails you, and it emails you again when they resume. Check-ins stop
 when:
-- the sump pump controller loses power,
+- the equipment (for example the sump pump controller) loses power,
 - the whole house loses power, or
 - the home internet goes down.
 
-The **Sump Pump Monitor** desktop app is only for **setup, control, and troubleshooting**:
+The **USB Power Monitor** desktop app is only for **setup, control, and troubleshooting**:
 - install the software on the XIAO,
 - give it your WiFi details,
 - connect healthchecks.io,
@@ -61,7 +62,7 @@ Your computer does **not** need to stay on for alerts to work.
 
 ### macOS
 
-**Prebuilt app:** copy `Sump Pump Monitor.app` into your **Applications** folder. The first time you open
+**Prebuilt app:** copy `USB Power Monitor.app` into your **Applications** folder. The first time you open
 it, macOS may say the developer can't be verified. Right-click the app, choose **Open**, then click
 **Open**. You can also build the app yourself; see [For developers](#for-developers).
 
@@ -112,7 +113,7 @@ Plug the XIAO into your computer with the USB data cable. The app takes you thro
 1. **Install the software.** A new XIAO, or one running other software, gets *"An ESP32 board was
    connected… install the software on it now?"*. Click **Yes**, then **Install**. It takes about
    30 seconds, and anything already on that board is erased.
-   - A XIAO with an older sump monitor version is offered an **update** instead, which keeps its
+   - A XIAO with an older power monitor version is offered an **update** instead, which keeps its
      settings.
    - You can always use **Install firmware…** in the main window.
 2. **Set it up.** The app asks *"Set it up now?"*. Enter:
@@ -246,11 +247,11 @@ python3 -m venv .venv
 ### Build the standalone app
 
 ```bash
-.venv/bin/python tools/build_standalone.py            # macOS: dist/Sump Pump Monitor.app
+.venv/bin/python tools/build_standalone.py            # macOS: dist/USB Power Monitor.app
 .venv/bin/python tools/build_standalone.py --install  # macOS: also copy into /Applications
 ```
 
-On Windows the build produces `dist\Sump Pump Monitor\Sump Pump Monitor.exe`.
+On Windows the build produces `dist\USB Power Monitor\USB Power Monitor.exe`.
 
 On macOS the app is signed with a self-signed local identity, created on first build in its own keychain
 (`tools/signing.py`). It isn't a Developer ID, so Gatekeeper still needs a right-click → Open the first

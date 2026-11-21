@@ -93,9 +93,9 @@ def ago(t: datetime | None) -> str:
 # ---------------------------------------------------------------- USB detection
 
 class DeviceDetector(QObject):
-    """Polls for ESP32-S3 serial ports and probes new ones for the sump monitor firmware."""
+    """Polls for ESP32-S3 serial ports and probes new ones for the power monitor firmware."""
     detected = Signal(str, dict)          # port, hello response
-    unknown = Signal(str)                 # ESP32 port that isn't running sump monitor firmware
+    unknown = Signal(str)                 # ESP32 port that isn't running power monitor firmware
     ports_changed = Signal()
 
     def __init__(self, parent=None):
@@ -166,14 +166,14 @@ class FlashDialog(QDialog):
         self.setMinimumWidth(520)
 
         if self.fresh:
-            what = ("This installs the Sump Pump Monitor software on the board connected to "
+            what = ("This installs the USB Power Monitor software on the board connected to "
                     f"<b>{port}</b>.<br><br><b>Anything currently on that board will be erased.</b> "
-                    "Only continue if this is the XIAO ESP32-S3 you want to use as a sump pump monitor.")
+                    "Only continue if this is the XIAO ESP32-S3 you want to use as a USB Power Monitor.")
         else:
             new = self.bundle.version if self.bundle else "?"
             change = (f"reinstalls firmware version {new} on" if current_version == new else
                       f"updates firmware version {current_version} to version {new} on")
-            what = (f"This {change} the sump monitor on <b>{port}</b>.<br>"
+            what = (f"This {change} the power monitor on <b>{port}</b>.<br>"
                     "Its WiFi settings and pairing are kept.")
         intro = QLabel(what + "<br><br>Keep the device plugged in until this finishes (about 30 seconds).")
         intro.setWordWrap(True)
@@ -267,7 +267,7 @@ class FlashDialog(QDialog):
                     "“B” (BOOT) button while plugging it back in, release the button, then click "
                     "Try again.")
         if "chip" in out and "esp32-s3" not in out and "not" in out:
-            return "This board isn't an ESP32-S3. The sump monitor needs a Seeed XIAO ESP32-S3."
+            return "This board isn't an ESP32-S3. The power monitor needs a Seeed XIAO ESP32-S3."
         last = next((ln for ln in reversed(self._output) if ln.strip()), "unknown error")
         return f"Installation failed: {last.strip()}"
 
@@ -292,7 +292,7 @@ class FlashDialog(QDialog):
             self.close_btn.setEnabled(True)
             self.close_btn.setText("Close")
             if hello.get("ver") == want:
-                self.status.setText(f"✅ Sump monitor firmware version {want} is installed and running.")
+                self.status.setText(f"✅ USB Power Monitor firmware version {want} is installed and running.")
                 self.installed.emit(port, hello)
             else:
                 self.status.setText(f"⚠ The device restarted but reports version {hello.get('ver')}.")
@@ -333,8 +333,8 @@ class CloudSetupDialog(QDialog):
 
         intro = QLabel(
             "<h3>Set up alerts</h3>"
-            "Your sump monitor device checks in with the free <b>healthchecks.io</b> service every minute. "
-            "If the check-ins stop — because the sump pump controller lost power, the <b>whole house</b> "
+            "Your power monitor device checks in with the free <b>healthchecks.io</b> service every minute. "
+            "If the check-ins stop — because the equipment it's plugged into lost power, the <b>whole house</b> "
             "lost power, or the home internet is down — healthchecks.io emails you, and emails again when "
             "they resume. This computer does not need to stay on.")
         intro.setWordWrap(True)
@@ -517,7 +517,7 @@ class ConfigureDeviceDialog(QDialog):
         self._cancelled = False
         self._pass_set = False
         self._old_ssid = ""
-        self.setWindowTitle("Set up sump monitor device")
+        self.setWindowTitle("Set up power monitor device")
         self.setMinimumWidth(500)
         detector.busy.add(port)
 
@@ -641,7 +641,7 @@ class ConfigureDeviceDialog(QDialog):
             self.status.setText(
                 f"✅ Settings saved and verified.\n✅ Connected to WiFi: IP {info.get('ip')}, "
                 f"signal {rssi_text(info.get('rssi'))}.{alerts}\n\nYou can now unplug the device and plug it "
-                "into the sump pump controller's USB port.")
+                "into the USB port of the equipment to monitor.")
         else:
             self.status.setText(
                 "✅ Settings saved and verified.\n⚠ The device has not joined WiFi yet. Check the network "
@@ -691,7 +691,7 @@ class MainWindow(QMainWindow):
                                  "UP alert follows within a minute when the device checks in again.")
         self.test_btn.clicked.connect(self._test_alert)
         fw_btn = QPushButton("Install firmware…")
-        fw_btn.setToolTip("Install or update the sump monitor software on a XIAO connected by USB")
+        fw_btn.setToolTip("Install or update the USB Power Monitor software on a XIAO connected by USB")
         fw_btn.clicked.connect(self._install_firmware_clicked)
         self.cfg_btn = QPushButton("Set up device…")
         self.cfg_btn.clicked.connect(self._configure_clicked)
@@ -835,7 +835,7 @@ class MainWindow(QMainWindow):
 
         if ctl.unpaired:
             names = ", ".join(f"“{n}” ({mac})" for mac, (n, _ip, _t) in ctl.unpaired.items())
-            self.unpaired_label.setText(f"Other sump monitor(s) on this network: {names}. Plug one in by USB to "
+            self.unpaired_label.setText(f"Other power monitor(s) on this network: {names}. Plug one in by USB to "
                                         "add it here.")
         else:
             self.unpaired_label.setText("")
@@ -903,8 +903,8 @@ class MainWindow(QMainWindow):
         self.bring_to_front()
         if QMessageBox.question(
                 self, "ESP32 board connected",
-                f"An ESP32 board was connected ({port}), but it isn't running the sump monitor software.\n\n"
-                "If this is the XIAO ESP32-S3 for your sump pump, install the software on it now? "
+                f"An ESP32 board was connected ({port}), but it isn't running the USB Power Monitor software.\n\n"
+                "If this is the XIAO ESP32-S3 you want to use as a power monitor, install the software on it now? "
                 "Anything currently on the board will be erased.") == QMessageBox.StandardButton.Yes:
             self._flash(port, None)
 
@@ -916,7 +916,7 @@ class MainWindow(QMainWindow):
                                     "with a USB data cable (some cables are charge-only), then try again.")
             return
         found = self.detector.found
-        labels = [f"{p} — sump monitor v{found[p].get('ver')} ({found[p]['mac']})" if p in found
+        labels = [f"{p} — power monitor v{found[p].get('ver')} ({found[p]['mac']})" if p in found
                   else f"{p} — other or no software" for p in ports]
         if len(ports) == 1:
             idx = 0
@@ -937,7 +937,7 @@ class MainWindow(QMainWindow):
         self.bring_to_front()
         if QMessageBox.question(
                 self, "Firmware update",
-                f"The sump monitor on {port} has firmware version {ver}. This app includes version "
+                f"The power monitor on {port} has firmware version {ver}. This app includes version "
                 f"{bundle.version}, which is needed for alerts and to change its settings.\n\n"
                 "Update it now? Its WiFi settings are kept.") == QMessageBox.StandardButton.Yes:
             self._flash(port, ver)
@@ -963,10 +963,10 @@ class MainWindow(QMainWindow):
         if quiet and known and configured:
             return
         if known and configured:
-            text = (f"Sump monitor “{self.ctl.cfg.devices[mac].name}” ({mac}) is connected by USB.\n\n"
+            text = (f"Power monitor “{self.ctl.cfg.devices[mac].name}” ({mac}) is connected by USB.\n\n"
                     "Change its settings?")
         else:
-            text = (f"A sump monitor device ({mac}) was connected by USB.\n\n"
+            text = (f"A power monitor device ({mac}) was connected by USB.\n\n"
                     + ("It needs WiFi settings." if not configured else "It hasn't been added to this app yet.")
                     + " Set it up now?")
         self.bring_to_front()
@@ -994,7 +994,7 @@ class MainWindow(QMainWindow):
             self.ctl.cloud_mark_on_device(mac, res)
             self.statusBar().showMessage("")
             QMessageBox.information(self, "Alerts", f"✅ Alerts are on for “{d.name}”. You can unplug it and "
-                                    "put it back on the sump pump controller.")
+                                    "plug it back into the equipment it monitors.")
 
         def fail(msg):
             self.detector.busy.discard(port)
@@ -1009,10 +1009,10 @@ class MainWindow(QMainWindow):
             ports = serial_link.candidate_ports()
             QMessageBox.information(
                 self, "Set up device",
-                "No sump monitor device found on USB.\n\nPlug the XIAO ESP32-S3 into this computer with a USB "
+                "No power monitor device found on USB.\n\nPlug the XIAO ESP32-S3 into this computer with a USB "
                 "data cable (some cables are charge-only). A new XIAO needs its software installed first: "
                 "click Install firmware…"
-                + (f"\n\nESP32 boards seen without sump monitor software: {', '.join(ports)}" if ports else ""))
+                + (f"\n\nESP32 boards seen without USB Power Monitor software: {', '.join(ports)}" if ports else ""))
             self.detector.scan()
             return
         if len(found) == 1:

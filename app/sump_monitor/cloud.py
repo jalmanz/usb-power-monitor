@@ -20,9 +20,9 @@ PING_INTERVAL_S = 60            # must match CLOUD_PING_INTERVAL_MS in firmware/
 MIN_ALERT_AFTER_S = 120     # healthchecks.io minimums: period 60 s + grace 60 s
 
 CHECK_DESC = (
-    "Sump Pump Monitor cloud check-in. The monitor device on the sump pump controller checks in every "
-    "minute. DOWN means it stopped: the sump pump controller lost power, the house lost power, or the "
-    "home internet/WiFi is down. Check on the sump pump.")
+    "USB Power Monitor check-in. The monitor device checks in every minute while the USB port it is "
+    "plugged into has power. DOWN means it stopped: that equipment lost power, the house lost power, or "
+    "the home internet/WiFi is down. Check on the equipment.")
 
 
 class CloudError(RuntimeError):
@@ -34,7 +34,7 @@ class CloudError(RuntimeError):
 def send_fail_ping(ping_url: str, body: str, timeout: float = 20) -> None:
     """Signal a failure for a check (healthchecks.io then sends its DOWN alert). Used for test alerts."""
     req = urllib.request.Request(ping_url.rstrip("/") + "/fail", data=body.encode(), method="POST",
-                                 headers={"User-Agent": "SumpPumpMonitor", "Content-Type": "text/plain"})
+                                 headers={"User-Agent": "USBPowerMonitor", "Content-Type": "text/plain"})
     ctx = ssl.create_default_context(cafile=certifi.where())
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
@@ -48,7 +48,7 @@ def send_fail_ping(ping_url: str, body: str, timeout: float = 20) -> None:
 
 
 def check_name(device_name: str) -> str:
-    return f"Sump pump “{device_name}”"[:100]
+    return f"USB Power Monitor: {device_name}"[:100]
 
 
 def grace_for(alert_after_s: int) -> int:
@@ -67,7 +67,7 @@ class Healthchecks:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + path, data=data, method=method,
                                      headers={"X-Api-Key": self.api_key, "Content-Type": "application/json",
-                                              "User-Agent": "SumpPumpMonitor"})
+                                              "User-Agent": "USBPowerMonitor"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout, context=self._ctx) as r:
                 raw = r.read()

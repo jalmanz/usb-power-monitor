@@ -3,8 +3,8 @@
     python tools/build_standalone.py            # build only
     python tools/build_standalone.py --install  # macOS: also copy to /Applications
 
-macOS  -> dist/Sump Pump Monitor.app
-Windows-> dist/Sump Pump Monitor/Sump Pump Monitor.exe
+macOS  -> dist/USB Power Monitor.app
+Windows-> dist/USB Power Monitor/USB Power Monitor.exe
 """
 import os
 import plistlib
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
-NAME = "Sump Pump Monitor"
+NAME = "USB Power Monitor"
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / "tools"))
 from sump_monitor import __version__  # noqa: E402
@@ -44,7 +44,7 @@ if sys.platform == "darwin":
         "NSHumanReadableCopyright": "",
         # Shown in the macOS "find devices on your local network" prompt (macOS 15+).
         "NSLocalNetworkUsageDescription":
-            "Sump Pump Monitor listens for heartbeats from your sump pump monitor device on your home network.",
+            "USB Power Monitor listens for heartbeats from your USB Power Monitor devices on your home network.",
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
     })

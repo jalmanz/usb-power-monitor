@@ -1,5 +1,5 @@
 @echo off
-rem One-time setup for Sump Pump Monitor on Windows. Double-click this file.
+rem One-time setup for USB Power Monitor on Windows. Double-click this file.
 cd /d "%~dp0"
 where py >nul 2>nul
 if errorlevel 1 (
@@ -9,14 +9,14 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo Setting up Sump Pump Monitor. This takes a few minutes...
+echo Setting up USB Power Monitor. This takes a few minutes...
 py -3 -m venv .venv
 if errorlevel 1 goto failed
 .venv\Scripts\python -m pip install --upgrade pip
 .venv\Scripts\python -m pip install -r requirements.txt
 if errorlevel 1 goto failed
 echo.
-echo Setup complete. Double-click run-windows.bat to start Sump Pump Monitor.
+echo Setup complete. Double-click run-windows.bat to start USB Power Monitor.
 pause
 exit /b 0
 :failed
