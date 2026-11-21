@@ -305,8 +305,9 @@ a power outage from an internet outage, so it says the device stopped checking i
 
 **Setup.** In the app, click **Cloud alerts…** and follow the three steps:
 
-1. **Create a free healthchecks.io account.** Click *Open healthchecks.io sign-up*. Use the email address
-   that should receive the alerts, then confirm it from the email they send you.
+1. **Create a free healthchecks.io account.** Click *Open healthchecks.io*, then **Sign Up** at the top
+   right. Enter the email address that should receive the alerts, then open the sign-in link they email
+   you.
 2. **Copy an API key.** On healthchecks.io:
    - Open your project (called *My First Project* unless you renamed it).
    - Click **Settings** at the top.

@@ -462,10 +462,11 @@ class CloudSetupDialog(QDialog):
         self.setup_box = QWidget()
         sl = QVBoxLayout(self.setup_box)
         sl.setContentsMargins(0, 8, 0, 0)
-        step1 = QLabel("<b>Step 1.</b> Create a free healthchecks.io account. Sign up with the email address "
-                       "that should receive the alerts, and confirm it from the email they send you.")
+        step1 = QLabel("<b>Step 1.</b> Create a free healthchecks.io account: on their website click "
+                       "<b>Sign Up</b> (top right), enter the email address that should receive the "
+                       "alerts, and open the sign-in link they email you.")
         step1.setWordWrap(True)
-        b1 = QPushButton("Open healthchecks.io sign-up")
+        b1 = QPushButton("Open healthchecks.io")
         b1.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(cloud_mod.SIGNUP_URL)))
         step2 = QLabel("<b>Step 2.</b> On healthchecks.io, open your project (it is called “My First "
                        "Project” unless you renamed it) and click <b>Settings</b> at the top. Under "

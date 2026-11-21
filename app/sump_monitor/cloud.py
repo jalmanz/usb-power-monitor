@@ -14,7 +14,8 @@ import urllib.request
 import certifi
 
 API_BASE = "https://healthchecks.io/api/v3"
-SIGNUP_URL = "https://healthchecks.io/accounts/signup/"
+# Sign-up is a pop-up form on the home page (/accounts/signup/ only accepts form POSTs: HTTP 405).
+SIGNUP_URL = "https://healthchecks.io/"
 PING_INTERVAL_S = 60            # must match CLOUD_PING_INTERVAL_MS in firmware/src/config.h
 MIN_GRACE_S = 120
 
