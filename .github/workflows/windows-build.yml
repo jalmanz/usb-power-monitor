@@ -1,0 +1,53 @@
+# Builds the standalone Windows program (USB Power Monitor.exe) on a Windows machine.
+# Run it from the Actions tab ("Run workflow") or by pushing to main; download the
+# "USB-Power-Monitor-Windows" artifact from the run's summary page.
+name: Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+
+      - name: Build the .exe
+        run: python tools/build_standalone.py
+
+      - name: Check the .exe starts (its built-in firmware installer answers)
+        shell: pwsh
+        run: |
+          $exe = "dist\USB Power Monitor\USB Power Monitor.exe"
+          if (-not (Test-Path $exe)) { throw "exe not found" }
+          $out = & $exe --esptool version 2>&1 | Out-String
+          Write-Output $out
+          if ($out -notmatch "esptool") { throw "the .exe did not run esptool" }
+          if (-not (Test-Path "dist\USB Power Monitor\_internal\sump_monitor\firmware\manifest.json")) {
+            throw "firmware files missing from the build"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: USB-Power-Monitor-Windows
+          path: app/dist/USB Power Monitor
+          if-no-files-found: error
