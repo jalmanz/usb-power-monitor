@@ -400,21 +400,32 @@ open the app only to pause alerts, change something, or check on things.
 
 PAUSE ALERTS (ARM / DISARM)
 
-The large button at the top left switches alerts on and off for all devices.
+You can pause alerts for one device or for all of them. Use this during
+maintenance or when you deliberately unplug something.
 
-  * ARMED: alerts are on. This is the normal state.
+  * One device: in the device list, click its button in the "Armed" column.
+    A green "Armed" button means alerts are on. A grey "Disarmed" button
+    means its alerts are paused on healthchecks.io. Other devices are not
+    affected.
 
-  * DISARMED: alerts are paused on healthchecks.io. Use this during pump
-    maintenance or when you deliberately unplug the controller.
+  * All devices: the large button at the top left.
+      - Green "ALL ARMED": every device's alerts are on. Click to disarm all.
+      - Orange "1 OF 3 DISARMED" (for example): some devices are paused.
+        Click to arm all.
+      - Grey "ALL DISARMED": every device is paused. Click to arm all.
 
-Your computer needs internet when you switch. Within a minute each device's
-Alerts column shows "Paused (disarmed)"; check it before you unplug anything.
-Remember to click the button again to re-arm afterwards.
+The app asks you to confirm before disarming. Your computer needs internet
+when you switch. Within a minute the device's Alerts column shows
+"Paused (disarmed)"; check it before you unplug anything. Remember to arm
+it again afterwards.
 
 READING THE DEVICE LIST
 
   Device
       The name you gave it.
+
+  Armed
+      Green "Armed" = alerts on. Grey "Disarmed" = paused. Click to switch.
 
   Alerts (healthchecks.io)
       THE COLUMN THAT MATTERS. "Checking in" = protected. "DOWN" = an alert
@@ -435,7 +446,7 @@ READING THE DEVICE LIST
   MAC
       The device's hardware ID.
 
-The message beside the Arm button summarises everything, for example
+The message beside the large button summarises everything, for example
 "All 2 device(s) checking in. Alerts are on."
 
 RENAME, CHANGE THE ALERT DELAY, OR REMOVE A DEVICE

@@ -23,6 +23,15 @@ from .messages import fmt_duration, fmt_uptime
 from .monitor import OK
 
 GREEN, RED, GREY, AMBER = "#2e9d4f", "#d23c3c", "#8a8f98", "#d08a12"
+# Solid button fills with white text: readable in light and dark mode (contrast >= 4.5:1).
+ARMED_BG, DISARMED_BG, PARTLY_BG = "#1e7e34", "#5f6368", "#b45309"
+
+
+def solid_style(bg: str, radius: int = 8, pad: str = "6px 14px") -> str:
+    return (f"QPushButton {{ background-color: {bg}; color: white; border: none; border-radius: {radius}px; "
+            f"padding: {pad}; font-weight: 600; }} "
+            f"QPushButton:pressed {{ background-color: #202124; }} "
+            f"QPushButton:disabled {{ background-color: #9aa0a6; color: #f1f3f4; }}")
 
 
 # ---------------------------------------------------------------- helpers
@@ -661,7 +670,8 @@ class ConfigureDeviceDialog(QDialog):
 # ---------------------------------------------------------------- main window
 
 class MainWindow(QMainWindow):
-    COLS = ["Device", "Alerts (healthchecks.io)", "Seen on this network", "WiFi signal", "Device uptime", "MAC"]
+    COLS = ["Device", "Armed", "Alerts (healthchecks.io)", "Seen on this network", "WiFi signal", "Device uptime",
+            "MAC"]
 
     def __init__(self, ctl: Controller):
         super().__init__()
@@ -673,16 +683,16 @@ class MainWindow(QMainWindow):
 
         # -- top bar
         self.arm_btn = QPushButton()
-        self.arm_btn.setCheckable(True)
-        self.arm_btn.setMinimumHeight(40)
-        self.arm_btn.setMinimumWidth(170)
+        self.arm_btn.setMinimumHeight(48)
+        self.arm_btn.setMinimumWidth(190)
         f = QFont()
-        f.setPointSize(f.pointSize() + 2)
+        f.setPointSize(f.pointSize() + 1)
         f.setBold(True)
         self.arm_btn.setFont(f)
-        self.arm_btn.setToolTip("Disarming pauses the healthchecks.io checks, so no alerts are sent "
-                                "(for example during pump maintenance).")
-        self.arm_btn.clicked.connect(self._toggle_armed)
+        self.arm_btn.setToolTip("Arms or disarms every device at once. Disarming pauses the healthchecks.io "
+                                "checks, so no alerts are sent (for example during maintenance). Use each "
+                                "device's own button to arm or disarm just that device.")
+        self.arm_btn.clicked.connect(self._arm_all_clicked)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.summary.setOpenExternalLinks(True)
@@ -707,12 +717,15 @@ class MainWindow(QMainWindow):
         self.table = QTableWidget(0, len(self.COLS))
         self.table.setHorizontalHeaderLabels(self.COLS)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hdr = self.table.horizontalHeader()
         hdr.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)   # holds the Armed / Disarmed buttons
+        hdr.resizeSection(1, 132)
         self.table.doubleClicked.connect(self._edit_device)
         edit_btn = QPushButton("Edit…")
         edit_btn.clicked.connect(self._edit_device)
@@ -768,7 +781,6 @@ class MainWindow(QMainWindow):
         self._log_bridge.line.connect(self.log_view.appendPlainText)
         ctl.log.add_listener(self._log_bridge.line.emit)
         ctl.devices_changed.connect(self.refresh)
-        ctl.armed_changed.connect(lambda _: self.refresh())
         ctl.cloud_changed.connect(self.refresh)
         ctl.status.connect(lambda m: self.statusBar().showMessage(m, 0))
         self.refresh()
@@ -776,10 +788,18 @@ class MainWindow(QMainWindow):
     # -- refresh
     def refresh(self):
         ctl = self.ctl
-        armed = ctl.cfg.armed
-        self.arm_btn.setChecked(armed)
-        self.arm_btn.setText("● ARMED" if armed else "○ DISARMED")
-        self.arm_btn.setStyleSheet(f"color: {GREEN if armed else GREY};")
+        n_armed, n_all = ctl.armed_counts()
+        self.arm_btn.setEnabled(n_all > 0)
+        if n_all and n_armed == n_all:
+            text, bg = "● ALL ARMED\nclick to disarm all", ARMED_BG
+        elif n_all and n_armed == 0:
+            text, bg = "○ ALL DISARMED\nclick to arm all", DISARMED_BG
+        elif n_all:
+            text, bg = f"◐ {n_all - n_armed} OF {n_all} DISARMED\nclick to arm all", PARTLY_BG
+        else:
+            text, bg = "ARM ALL\nno devices yet", DISARMED_BG
+        self.arm_btn.setText(text)
+        self.arm_btn.setStyleSheet(solid_style(bg))
 
         devs = sorted(ctl.cfg.devices.values(), key=lambda d: d.name.lower())
         self.table.setRowCount(len(devs))
@@ -791,9 +811,12 @@ class MainWindow(QMainWindow):
                 ccolor = RED
             elif ctext.startswith("✔"):
                 ccolor = GREEN
+            elif not d.armed:
+                ccolor = GREY
             else:
                 n_pending += 1
-                ccolor = AMBER if armed else GREY
+                ccolor = AMBER
+            self._row_arm_button(row, d)
             st = ctl.monitor.devices.get(d.mac)
             if st and st.last_seen_wall:
                 local = ("✔ " if st.state == OK else "Not heard for ") + \
@@ -803,9 +826,9 @@ class MainWindow(QMainWindow):
             else:
                 local, lcolor = "Not seen since app opened", GREY
             low = st and st.rssi is not None and st.rssi < ctl.cfg.low_rssi_dbm
-            cells = [d.name, ctext, local, rssi_text(st.rssi if st else None),
+            cells = [d.name, "", ctext, local, rssi_text(st.rssi if st else None),
                      fmt_uptime(st.last_uptime_ms) if st and st.last_uptime_ms is not None else "—", d.mac]
-            colors = [None, ccolor, lcolor, AMBER if low else None, None, None]
+            colors = [None, None, ccolor, lcolor, AMBER if low else None, None, None]
             for col, text in enumerate(cells):
                 item = self.table.item(row, col)
                 if item is None:
@@ -814,7 +837,7 @@ class MainWindow(QMainWindow):
                 item.setText(text)
                 item.setData(Qt.ItemDataRole.UserRole, d.mac)
                 item.setForeground(QBrush(QColor(colors[col])) if colors[col] else QBrush())
-            self.table.item(row, 2).setToolTip("Live heartbeats received on this computer's network. For "
+            self.table.item(row, 3).setToolTip("Live heartbeats received on this computer's network. For "
                                                "troubleshooting only; alerts come from healthchecks.io.")
 
         if not ctl.cloud_enabled():
@@ -824,10 +847,13 @@ class MainWindow(QMainWindow):
             summary = "No devices yet. Plug a XIAO ESP32-S3 into this computer with a USB data cable."
         elif n_down:
             summary = f"<b style='color:{RED}'>{n_down} device(s) need attention.</b>"
-        elif not armed:
-            summary = "Alerts are <b>disarmed</b> (paused): no alerts will be sent."
+        elif n_armed == 0:
+            summary = "All devices are <b>disarmed</b> (paused): no alerts will be sent."
         elif n_pending:
             summary = f"Waiting for {n_pending} device(s) to check in…"
+        elif n_armed < n_all:
+            summary = (f"<span style='color:{GREEN}'>{n_armed} armed device(s) checking in.</span> "
+                       f"<b>{n_all - n_armed} disarmed</b>: no alerts for {'it' if n_all - n_armed == 1 else 'them'}.")
         else:
             summary = f"<span style='color:{GREEN}'>All {len(devs)} device(s) checking in. Alerts are on.</span>"
         self.summary.setText(summary)
@@ -840,20 +866,49 @@ class MainWindow(QMainWindow):
         else:
             self.unpaired_label.setText("")
         self.cfg_btn.setText("Set up device…" + (" ●" if self.detector.found else ""))
-        icon = self.icons["off"] if not armed else self.icons["lost"] if n_down else \
+        icon = self.icons["off"] if n_all and n_armed == 0 else self.icons["lost"] if n_down else \
             self.icons["wait"] if n_pending or not devs or not ctl.cloud_enabled() else self.icons["ok"]
         if self.windowIcon().cacheKey() != icon.cacheKey():
             self.setWindowIcon(icon)
 
     # -- actions
-    def _toggle_armed(self):
-        want = self.arm_btn.isChecked()
-        if not want and QMessageBox.question(
-                self, "Disarm?", "While disarmed, healthchecks.io is paused and sends no alerts. Disarm?"
-        ) != QMessageBox.StandardButton.Yes:
-            self.arm_btn.setChecked(True)
+    def _row_arm_button(self, row: int, d) -> None:
+        """The per-device Armed / Disarmed button in the Armed column."""
+        btn = self.table.cellWidget(row, 1)
+        if not isinstance(btn, QPushButton) or btn.property("mac") != d.mac:
+            btn = QPushButton()
+            btn.setProperty("mac", d.mac)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setMinimumWidth(116)
+            btn.clicked.connect(lambda _=False, b=btn: self._device_arm_clicked(b.property("mac")))
+            self.table.setCellWidget(row, 1, btn)
+        text = "● Armed" if d.armed else "○ Disarmed"
+        if btn.text() != text:
+            btn.setText(text)
+            btn.setStyleSheet(solid_style(ARMED_BG if d.armed else DISARMED_BG, radius=6, pad="3px 12px"))
+            btn.setToolTip(f"Click to {'disarm' if d.armed else 'arm'} “{d.name}” only.")
+
+    def _device_arm_clicked(self, mac: str):
+        d = self.ctl.cfg.devices.get(mac)
+        if not d:
             return
-        self.ctl.set_armed(want)
+        if d.armed and QMessageBox.question(
+                self, "Disarm device?", f"Disarm “{d.name}”? healthchecks.io pauses its alerts until you arm it "
+                "again. Other devices are not affected.") != QMessageBox.StandardButton.Yes:
+            return
+        self.ctl.set_device_armed(mac, not d.armed)
+
+    def _arm_all_clicked(self):
+        n_armed, n_all = self.ctl.armed_counts()
+        if not n_all:
+            return
+        if n_armed == n_all:
+            if QMessageBox.question(
+                    self, "Disarm all?", f"Disarm all {n_all} device(s)? healthchecks.io pauses their alerts until "
+                    "you arm them again.") == QMessageBox.StandardButton.Yes:
+                self.ctl.set_all_armed(False)
+        else:
+            self.ctl.set_all_armed(True)
 
     def _test_alert(self):
         mac = self._selected_mac()

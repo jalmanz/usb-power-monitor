@@ -229,3 +229,14 @@ def test_unverified_decode_and_no_counter_enforcement():
 def test_alert_delay_maps_to_grace():
     from sump_monitor import cloud
     assert cloud.grace_for(180) == 120 and cloud.grace_for(120) == 60 and cloud.grace_for(30) == 60
+
+
+def test_old_global_disarm_migrates_to_each_device(tmp_path, monkeypatch):
+    import json as _json
+    from sump_monitor import config
+    monkeypatch.setattr(config, "config_path", lambda: tmp_path / "config.json")
+    (tmp_path / "config.json").write_text(_json.dumps(
+        {"armed": False, "devices": {MAC: {"mac": MAC, "name": "B"}}}))
+    assert config.load().devices[MAC].armed is False
+    (tmp_path / "config.json").write_text(_json.dumps({"devices": {MAC: {"mac": MAC, "name": "B"}}}))
+    assert config.load().devices[MAC].armed is True

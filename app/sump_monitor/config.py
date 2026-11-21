@@ -52,6 +52,7 @@ class DeviceConfig:
     paired_at: str = ""
     # Cloud check-in (healthchecks.io): check UUID, the URL the device pings, and whether the
     # device has been given that URL over USB yet.
+    armed: bool = True               # False = its healthchecks.io check is paused (no alerts)
     cloud_uuid: str = ""
     cloud_ping_url: str = ""
     cloud_on_device: bool = False
@@ -59,7 +60,6 @@ class DeviceConfig:
 
 @dataclass
 class AppConfig:
-    armed: bool = True
     cloud_enabled: bool = False      # healthchecks.io cloud check-in (API key lives in keyring)
     low_rssi_dbm: int = LOW_RSSI_DBM
     devices: dict[str, DeviceConfig] = field(default_factory=dict)
@@ -82,6 +82,9 @@ def load() -> AppConfig:
     cfg = AppConfig(**{k: v for k, v in raw.items() if k in known})
     dev_fields = set(DeviceConfig.__dataclass_fields__)
     for mac, d in (raw.get("devices") or {}).items():
+        d = dict(d)
+        # Older versions had one armed switch for the whole app; carry it over to each device.
+        d.setdefault("armed", raw.get("armed", True) is not False)
         cfg.devices[mac] = DeviceConfig(**{k: v for k, v in d.items() if k in dev_fields})
     return cfg
 

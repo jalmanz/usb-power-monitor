@@ -36,7 +36,6 @@ class _Bridge(QObject):
 
 class Controller(QObject):
     devices_changed = Signal()
-    armed_changed = Signal(bool)
     cloud_changed = Signal()
     status = Signal(str)
 
@@ -112,23 +111,43 @@ class Controller(QObject):
 
     # ------------------------------------------------------------ arm / disarm
 
-    def set_armed(self, armed: bool) -> None:
-        if armed == self.cfg.armed:
+    def set_device_armed(self, mac: str, armed: bool) -> None:
+        d = self.cfg.devices.get(mac)
+        if not d or d.armed == armed:
             return
-        self.cfg.armed = armed
+        d.armed = armed
         config.save(self.cfg)
         self.log.write("ARMED" if armed else "DISARMED",
-                       "Alerts armed: healthchecks.io will alert when a device stops checking in" if armed else
-                       "Alerts disarmed: healthchecks.io checks paused, no alerts until re-armed")
-        self.armed_changed.emit(armed)
-        self.cloud_sync()                  # pause / resume the checks
+                       f"\u201c{d.name}\u201d: " + ("alerts on" if armed else
+                                                    "alerts paused on healthchecks.io until re-armed"))
+        self.devices_changed.emit()
+        self.cloud_sync()                  # pause / resume its check
+
+    def set_all_armed(self, armed: bool) -> None:
+        changed = [d for d in self.cfg.devices.values() if d.armed != armed]
+        if not changed:
+            return
+        for d in changed:
+            d.armed = armed
+        config.save(self.cfg)
+        self.log.write("ARMED" if armed else "DISARMED",
+                       "All devices: " + ("alerts on" if armed else "alerts paused on healthchecks.io until re-armed"))
+        self.devices_changed.emit()
+        self.cloud_sync()
+
+    def armed_counts(self) -> tuple[int, int]:
+        """(armed devices, all devices)"""
+        devs = self.cfg.devices.values()
+        return sum(1 for d in devs if d.armed), len(self.cfg.devices)
 
     # ------------------------------------------------------------ devices
 
     def pair_device(self, mac: str, name: str, interval_s: int, alert_after_s: int,
                     cloud_result: dict | None = None) -> None:
         cr = cloud_result or {}
+        old = self.cfg.devices.get(mac)
         self.cfg.devices[mac] = DeviceConfig(mac=mac, name=name, threshold_s=alert_after_s,
+                                             armed=old.armed if old else True,
                                              interval_s=interval_s,
                                              paired_at=datetime.now().isoformat(timespec="seconds"),
                                              cloud_uuid=cr.get("uuid", ""),
@@ -176,8 +195,8 @@ class Controller(QObject):
         d = self.cfg.devices.get(mac)
         if not self.cloud_enabled():
             return "Cloud alerts aren't connected yet. Click Cloud alerts… first."
-        if not self.cfg.armed:
-            return "Alerts are disarmed (paused). Arm them first."
+        if d and not d.armed:
+            return f"\u201c{d.name}\u201d is disarmed (its alerts are paused). Arm it first."
         if not d or not d.cloud_ping_url or not d.cloud_on_device:
             return "This device isn't set up for cloud alerts yet. Plug it in by USB to finish its setup."
         url = d.cloud_ping_url
@@ -243,7 +262,7 @@ class Controller(QObject):
             return {}
         d = self.cfg.devices.get(mac)
         return cloud.sync_device(cloud.Healthchecks(self.cloud_key), name, alert_after_s,
-                                 d.cloud_uuid if d else "", self.cfg.armed)
+                                 d.cloud_uuid if d else "", d.armed if d else True)
 
     def cloud_mark_on_device(self, mac: str, result: dict) -> None:
         d = self.cfg.devices.get(mac)
@@ -263,13 +282,13 @@ class Controller(QObject):
             self._cloud_again = True
             return
         self._cloud_busy = True
-        jobs = [(mac, d.name, d.threshold_s, d.cloud_uuid) for mac, d in self.cfg.devices.items()]
-        key, armed = self.cloud_key, self.cfg.armed
+        jobs = [(mac, d.name, d.threshold_s, d.cloud_uuid, d.armed) for mac, d in self.cfg.devices.items()]
+        key = self.cloud_key
 
         def work():
             hc = cloud.Healthchecks(key)
             self._bridge.cloud_result.emit({mac: cloud.sync_device(hc, name, thr, uuid, armed)
-                                            for mac, name, thr, uuid in jobs})
+                                            for mac, name, thr, uuid, armed in jobs})
         threading.Thread(target=work, name="cloud-sync", daemon=True).start()
 
     def _on_cloud_result(self, results: dict) -> None:

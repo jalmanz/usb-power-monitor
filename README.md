@@ -155,14 +155,17 @@ asks *"Turn on alerts for it now?"*; click **Yes**.
 
 ## Using the app
 
-**Armed / Disarmed** (big button, top left). **Disarmed** pauses the device checks on healthchecks.io,
-so no alerts are sent. Use it during pump maintenance. **Armed** resumes them. Your computer needs
+**Arming and disarming.** Each device has its own **Armed / Disarmed** button in the device list.
+Disarming a device pauses its check on healthchecks.io, so no alerts are sent for it; other devices are
+unaffected. Use it during maintenance. The big button at the top left arms or disarms **all** devices at
+once: green **ALL ARMED**, orange **N OF M DISARMED**, or grey **ALL DISARMED**. Your computer needs
 internet access when you switch.
 
 **Device list.** Each device has these columns:
 
 | Column | What it shows |
 |---|---|
+| **Armed** | Green **Armed** = alerts on, grey **Disarmed** = paused. Click to switch. |
 | **Alerts (healthchecks.io)** | The status that matters, refreshed every minute: **✔ Checking in**, **Waiting for first check-in**, **⚠ DOWN — alert sent**, **Paused (disarmed)**, or **Plug in by USB to finish setup** |
 | **Seen on this network** | Live heartbeats the device sends every 10 s on your local network. For troubleshooting only: if a device shows here but isn't checking in, the problem is the internet connection, not the device. |
 | **WiFi signal** | Orange below −80 dBm. Move the router, add a mesh node or extender, or check the antenna. |
