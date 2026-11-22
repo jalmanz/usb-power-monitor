@@ -3,8 +3,8 @@
     python tools/build_standalone.py            # build only
     python tools/build_standalone.py --install  # macOS: also copy to /Applications
 
-macOS  -> dist/USB Power Monitor.app
-Windows-> dist/USB Power Monitor/USB Power Monitor.exe
+macOS  -> dist/Wattchdog.app
+Windows-> dist/Wattchdog/Wattchdog.exe
 """
 import os
 import plistlib
@@ -14,7 +14,8 @@ import sys
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
-NAME = "USB Power Monitor"
+NAME = "Wattchdog"
+OLD_NAMES = ["USB Power Monitor", "Sump Monitor", "SumpMonitor"]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / "tools"))
 from sump_monitor import __version__  # noqa: E402
@@ -44,7 +45,7 @@ if sys.platform == "darwin":
         "NSHumanReadableCopyright": "",
         # Shown in the macOS "find devices on your local network" prompt (macOS 15+).
         "NSLocalNetworkUsageDescription":
-            "USB Power Monitor listens for heartbeats from your USB Power Monitor devices on your home network.",
+            "Wattchdog listens for heartbeats from your Wattchdog devices on your home network.",
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
     })
@@ -59,6 +60,11 @@ if sys.platform == "darwin":
     print(f"Built {bundle}")
 
     if "--install" in sys.argv:
+        for old in OLD_NAMES:                       # remove copies installed under earlier names
+            old_app = Path("/Applications") / f"{old}.app"
+            if old_app.exists():
+                shutil.rmtree(old_app)
+                print(f"Removed old {old_app}")
         dest = Path("/Applications") / bundle.name
         if dest.exists():
             shutil.rmtree(dest)

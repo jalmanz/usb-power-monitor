@@ -1,5 +1,5 @@
 ===============================================================================
-                       USB POWER MONITOR - USER MANUAL
+                         WATTCHDOG - USER MANUAL
 ===============================================================================
 Updated November 21, 2026
 
@@ -23,7 +23,7 @@ CONTENTS
 1. OVERVIEW
 ===============================================================================
 
-USB Power Monitor emails you, or sends a phone notification, within a few
+Wattchdog emails you, or sends a phone notification, within a few
 minutes of the equipment it is plugged into losing power, such as a sump pump
 controller. It works even when the whole house loses power.
 
@@ -38,7 +38,7 @@ The system has three parts:
     checking in, healthchecks.io sends you a DOWN alert. When check-ins
     resume, it sends an UP alert.
 
-  * The USB Power Monitor app. A program for Mac or Windows. You use it to set
+  * The Wattchdog app. A program for Mac or Windows. You use it to set
     up the device, connect healthchecks.io, pause and resume alerts, and check
     that everything is working.
 
@@ -64,7 +64,7 @@ How the parts connect:
                        | arm, disarm, status
                        |
               +--------+----------------+
-              | USB Power Monitor app   |  connects to the device by USB
+              | Wattchdog app           |  connects to the device by USB
               | (Mac or Windows)        |  cable for setup only
               +-------------------------+
 
@@ -109,8 +109,8 @@ setup, and an email address.
       Alerts are sent here. You will create a free healthchecks.io account
       with it.
 
-  The USB Power Monitor software
-      On a Mac: the "USB Power Monitor" app. On Windows: the "sump-monitor"
+  The Wattchdog software
+      On a Mac: the "Wattchdog" app. On Windows: the "sump-monitor"
       folder. Get it from whoever gave you this manual.
 
 The sump pump controller must have a USB port that supplies power. The device
@@ -125,33 +125,33 @@ On a Mac you copy one app into your Applications folder, then approve it once.
 
   1. If the app came in a .zip file, double-click the zip to unpack it.
 
-  2. Drag "USB Power Monitor" into your Applications folder.
+  2. Drag "Wattchdog" into your Applications folder.
 
-  3. Open Applications and double-click "USB Power Monitor".
+  3. Open Applications and double-click "Wattchdog".
 
   4. macOS will probably block it the first time, because the app is not from
      the App Store. To allow it:
 
        - macOS 15 (Sequoia) or newer: click Done on the warning. Open
          System Settings > Privacy & Security and scroll down to the message
-         about USB Power Monitor. Click "Open Anyway", enter your Mac
+         about Wattchdog. Click "Open Anyway", enter your Mac
          password, then click "Open Anyway" again.
 
        - macOS 12 to 14: right-click (or Control-click) the app, choose Open,
          then click Open.
 
-  5. The USB Power Monitor window appears. You only need step 4 once.
+  5. The Wattchdog window appears. You only need step 4 once.
 
 To keep it handy, right-click its icon in the Dock and choose
 Options > Keep in Dock.
 
 PROMPTS YOU MAY SEE
 
-  "USB Power Monitor would like to find devices on your local network"
+  "Wattchdog would like to find devices on your local network"
       Click Allow. It lets the app show whether it can see your device on
       your WiFi.
 
-  "USB Power Monitor wants to use your confidential information stored in
+  "Wattchdog wants to use your confidential information stored in
    ... your keychain"
       Appears after you set up alerts (Part 2). Enter your Mac login password
       and click "Always Allow". If the password is not accepted, click Deny;
@@ -202,13 +202,13 @@ STEP 3: START THE APP
   2. For a desktop shortcut: right-click "run-windows.bat", choose
      Show more options > Send to > Desktop (create shortcut).
 
-If you were given "USB Power Monitor.exe" instead of the sump-monitor folder,
-skip Steps 1 and 2. Double-click "USB Power Monitor.exe". If "Windows
+If you were given "Wattchdog.exe" instead of the sump-monitor folder,
+skip Steps 1 and 2. Double-click "Wattchdog.exe". If "Windows
 protected your PC" appears, click More info > Run anyway.
 
 PROMPTS YOU MAY SEE
 
-  Windows Defender Firewall: "Allow Python (or USB Power Monitor) on these
+  Windows Defender Firewall: "Allow Python (or Wattchdog) on these
   networks?"
       Tick "Private networks" and click Allow. It lets the app show whether
       it can see your device on your WiFi.
@@ -225,7 +225,9 @@ Alerts need a free healthchecks.io account and one key copied from it into
 the app; this takes about 5 minutes. Do it before adding a device, so the
 device gets its alert setup in one go.
 
-In the app, click "Set up alerts...". The window lists the same three steps.
+In the app, click "Set up alerts...". Leave "healthchecks.io" selected; the
+window lists the same three steps. (If someone gave you the address of their
+own alert server, see "USING A CUSTOM SERVER" at the end of this part.)
 
 STEP 1: CREATE A FREE HEALTHCHECKS.IO ACCOUNT
 
@@ -281,6 +283,29 @@ on healthchecks.io:
 Text messages and phone calls need a paid healthchecks.io plan. The free plan
 covers up to 20 devices.
 
+USING A CUSTOM SERVER
+
+Instead of healthchecks.io, Wattchdog can use a self-hosted alert server
+(your own, or one someone runs for you). You need its address, which looks
+like https://alerts.example.com, and an account on it.
+
+  1. In "Set up alerts...", choose "A custom server".
+
+  2. Type the server's address into the box.
+
+  3. Click "Open the server's website" and log in. Open your project, click
+     "Settings", and under "API Access" click "Create API key". Copy the
+     REGULAR key, not the read-only one.
+
+  4. Paste the key into the app and click Connect.
+
+If the app says the device wouldn't recognize the server's certificate, tell
+whoever runs the server; it needs a Let's Encrypt certificate.
+
+To move between healthchecks.io and a custom server later: click "Alerts..."
+then "Turn off alerts", connect the other service, and plug each device into
+the computer by USB once so it learns its new check-in address.
+
 
 ===============================================================================
 6. PART 3: ADD A MONITOR DEVICE
@@ -300,13 +325,13 @@ STEP 2: INSTALL ITS SOFTWARE
   * A new XIAO shows "An ESP32 board was connected ... install the software
     on it now?" Click Yes, then Install.
 
-  * A XIAO with an older USB Power Monitor version shows "Firmware update ...
+  * A XIAO with an older Wattchdog version shows "Firmware update ...
     Update it now?" Click Yes, then Update. Its settings are kept.
 
   * A XIAO that is already up to date skips straight to Step 3.
 
 A progress bar runs for about 30 seconds. Keep the device plugged in until it
-says "USB Power Monitor firmware version 3 is installed and running.", then
+says "Wattchdog firmware version 3 is installed and running.", then
 click Close. Installing on a new board erases anything already on it.
 
 Nothing happens when you plug it in? Click "Install firmware..." at the top
@@ -436,7 +461,7 @@ READING THE DEVICE LIST
   Armed
       Green "Armed" = alerts on. Grey "Disarmed" = paused. Click to switch.
 
-  Alerts (healthchecks.io)
+  Alerts
       THE COLUMN THAT MATTERS. "Checking in" = protected. "DOWN" = an alert
       was sent. "Paused" = disarmed. "Plug in by USB to finish setup" = see
       Troubleshooting.
@@ -490,9 +515,10 @@ pump may have no power" until you know otherwise.
 
 WHAT THE ALERT LOOKS LIKE
 
-The email comes from healthchecks.io and names the device, for example:
+The email comes from healthchecks.io (or your custom server) and names the
+device, for example:
 
-    "USB Power Monitor: Basement sump pump" is DOWN (success signal did not
+    "Wattchdog: Basement sump pump" is DOWN (success signal did not
     arrive on time, grace time passed).
 
 The email also shows when the device last checked in, and its uptime and WiFi
@@ -620,7 +646,7 @@ PROBLEM: Windows: double-clicking run-windows.bat does nothing
     Run setup-windows.bat first (Part 1). If setup said Python is not
     installed, install Python with "Add python.exe to PATH" ticked.
 
-PROBLEM: "USB Power Monitor is already open"
+PROBLEM: "Wattchdog is already open"
     It is already running. Look for its window on the taskbar or Dock.
 
 
@@ -648,11 +674,11 @@ MAC: BUILD THE APP
 
     .venv/bin/python tools/build_standalone.py
 
-This creates "dist/USB Power Monitor.app" (about 100 MB). The first build
+This creates "dist/Wattchdog.app" (about 100 MB). The first build
 also creates a local signing certificate in its own keychain. To share it,
 zip it in a way that keeps the app intact:
 
-  ditto -c -k --keepParent "dist/USB Power Monitor.app" "USB Power Monitor.zip"
+  ditto -c -k --keepParent "dist/Wattchdog.app" "Wattchdog.zip"
 
 Add --install to the build command to also copy the app into your own
 Applications folder. The app is not signed with an Apple Developer ID, which
@@ -668,8 +694,8 @@ WINDOWS: TWO WAYS TO DISTRIBUTE
 
         .venv\Scripts\python tools\build_standalone.py
 
-    Zip and give the whole "dist\USB Power Monitor" folder; the recipient
-    runs "USB Power Monitor.exe" with no Python needed.
+    Zip and give the whole "dist\Wattchdog" folder; the recipient
+    runs "Wattchdog.exe" with no Python needed.
 
 The Windows version has not yet been tested on a Windows PC. Try the full
 setup on one before giving it to anyone.

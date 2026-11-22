@@ -1,9 +1,9 @@
 """Application core for the setup / status / troubleshooting app.
 
-Alerting is done entirely by healthchecks.io: each device checks in every minute, and healthchecks.io
-emails (or pushes) when check-ins stop. This app:
+Alerting is done entirely by the alert service (healthchecks.io, or a self-hosted Healthchecks server):
+each device checks in every minute, and the service emails (or pushes) when check-ins stop. This app:
   * configures devices over USB and installs their firmware (see ui.py),
-  * creates/updates/pauses the healthchecks.io checks (arm / disarm) and shows their status,
+  * creates/updates/pauses the service's checks (arm / disarm) and shows their status,
   * shows live heartbeats from devices on this network, for troubleshooting only (no alerts).
 """
 from __future__ import annotations
@@ -81,8 +81,8 @@ class Controller(QObject):
         self._tick_timer.start(1000)
         self._cloud_timer.start(60_000)
         if self.cfg.cloud_enabled and not self.cloud_key:
-            self.status.emit("The healthchecks.io API key could not be read from the keychain. Open "
-                             "Cloud alerts… to reconnect. Alerts themselves keep working.")
+            self.status.emit(f"The {self.service_name()} API key could not be read from the keychain. Open "
+                             "Alerts… to reconnect. Alerts themselves keep working.")
         self.cloud_sync()
 
     def shutdown(self) -> None:
@@ -119,7 +119,7 @@ class Controller(QObject):
         config.save(self.cfg)
         self.log.write("ARMED" if armed else "DISARMED",
                        f"\u201c{d.name}\u201d: " + ("alerts on" if armed else
-                                                    "alerts paused on healthchecks.io until re-armed"))
+                                                    f"alerts paused on {self.service_name()} until re-armed"))
         self.devices_changed.emit()
         self.cloud_sync()                  # pause / resume its check
 
@@ -131,7 +131,7 @@ class Controller(QObject):
             d.armed = armed
         config.save(self.cfg)
         self.log.write("ARMED" if armed else "DISARMED",
-                       "All devices: " + ("alerts on" if armed else "alerts paused on healthchecks.io until re-armed"))
+                       "All devices: " + ("alerts on" if armed else f"alerts paused on {self.service_name()} until re-armed"))
         self.devices_changed.emit()
         self.cloud_sync()
 
@@ -190,7 +190,7 @@ class Controller(QObject):
     # ------------------------------------------------------------ test alert
 
     def send_test_alert(self, mac: str) -> str | None:
-        """Make healthchecks.io send a real DOWN alert for this device (UP follows at its next check-in).
+        """Make the alert service send a real DOWN alert for this device (UP follows at its next check-in).
         Returns an error message, or None if the request was started."""
         d = self.cfg.devices.get(mac)
         if not self.cloud_enabled():
@@ -199,11 +199,11 @@ class Controller(QObject):
             return f"\u201c{d.name}\u201d is disarmed (its alerts are paused). Arm it first."
         if not d or not d.cloud_ping_url or not d.cloud_on_device:
             return "This device isn't set up for cloud alerts yet. Plug it in by USB to finish its setup."
-        url = d.cloud_ping_url
+        url, label = d.cloud_ping_url, self.service_name()
 
         def work():
             try:
-                cloud.send_fail_ping(url, "Test alert sent from the USB Power Monitor app")
+                cloud.send_fail_ping(url, "Test alert sent from the Wattchdog app", label)
                 self._bridge.test_result.emit(mac, "")
             except cloud.CloudError as e:
                 self._bridge.test_result.emit(mac, str(e))
@@ -216,28 +216,43 @@ class Controller(QObject):
         if error:
             self.status.emit(f"Test alert failed: {error}")
             return
-        self.log.write("TEST ALERT", f"Asked healthchecks.io to alert for “{name}”; an UP alert "
+        self.log.write("TEST ALERT", f"Asked {self.service_name()} to alert for “{name}”; an UP alert "
                                      "follows at its next check-in (within a minute)")
         self.status.emit(f"Test alert sent for “{name}”. Expect a DOWN email now and an UP email "
                          "within about a minute.")
         QTimer.singleShot(5000, self.cloud_sync)
 
-    # ------------------------------------------------------------ cloud (healthchecks.io)
+    # ------------------------------------------------------------ cloud (alert service)
 
     def cloud_enabled(self) -> bool:
         return bool(self.cfg.cloud_enabled and self.cloud_key)
 
-    @staticmethod
-    def cloud_test_key(api_key: str) -> list[dict]:
-        """Blocking; run off the UI thread. Validates the key, returns the project's integrations."""
-        return cloud.Healthchecks(api_key).list_channels()
+    def service_name(self) -> str:
+        """"healthchecks.io" or the custom server's host name, for messages."""
+        return cloud.service_label(self.cfg.cloud_server)
 
-    def cloud_connect(self, api_key: str) -> None:
+    def service_url(self) -> str:
+        return cloud.site_root(self.cfg.cloud_server)
+
+    def _hc(self) -> cloud.Healthchecks:
+        return cloud.Healthchecks(self.cloud_key or "", server=self.cfg.cloud_server)
+
+    @staticmethod
+    def cloud_test_key(api_key: str, server: str = "") -> list[dict]:
+        """Blocking; run off the UI thread. Validates the server and key, returns the project's integrations."""
+        if server:
+            problem = cloud.device_trust_problem(server)
+            if problem:
+                raise cloud.CloudError(problem)
+        return cloud.Healthchecks(api_key, server=server).list_channels()
+
+    def cloud_connect(self, api_key: str, server: str = "") -> None:
         config.set_cloud_key(api_key)
         self.cloud_key = api_key
+        self.cfg.cloud_server = server
         self.cfg.cloud_enabled = True
         config.save(self.cfg)
-        self.log.write("CLOUD", "Connected to healthchecks.io")
+        self.log.write("CLOUD", f"Connected to {self.service_name()}")
         self.cloud_changed.emit()
         self.cloud_sync()
 
@@ -252,7 +267,7 @@ class Controller(QObject):
         self.cloud_state.clear()
         config.save(self.cfg)
         config.delete_cloud_key()
-        self.log.write("CLOUD", "Disconnected from healthchecks.io; no alerts will be sent")
+        self.log.write("CLOUD", f"Disconnected from {self.service_name()}; no alerts will be sent")
         self.cloud_changed.emit()
         self.devices_changed.emit()
 
@@ -261,7 +276,7 @@ class Controller(QObject):
         if not self.cloud_enabled():
             return {}
         d = self.cfg.devices.get(mac)
-        return cloud.sync_device(cloud.Healthchecks(self.cloud_key), name, alert_after_s,
+        return cloud.sync_device(self._hc(), name, alert_after_s,
                                  d.cloud_uuid if d else "", d.armed if d else True)
 
     def cloud_mark_on_device(self, mac: str, result: dict) -> None:
@@ -283,10 +298,9 @@ class Controller(QObject):
             return
         self._cloud_busy = True
         jobs = [(mac, d.name, d.threshold_s, d.cloud_uuid, d.armed) for mac, d in self.cfg.devices.items()]
-        key = self.cloud_key
+        hc = self._hc()
 
         def work():
-            hc = cloud.Healthchecks(key)
             self._bridge.cloud_result.emit({mac: cloud.sync_device(hc, name, thr, uuid, armed)
                                             for mac, name, thr, uuid, armed in jobs})
         threading.Thread(target=work, name="cloud-sync", daemon=True).start()
@@ -307,7 +321,7 @@ class Controller(QObject):
             new = r.get("status")
             if (new == "down" and prev in ("up", "grace", "new")) or (new == "up" and prev == "down"):
                 self.log.write("CLOUD DOWN" if new == "down" else "CLOUD UP",
-                               f"“{d.name}” " + ("stopped checking in; healthchecks.io is alerting"
+                               f"“{d.name}” " + (f"stopped checking in; {self.service_name()} is alerting"
                                                            if new == "down" else "is checking in again"))
             self.cloud_state[mac] = r
         if changed:
@@ -318,10 +332,9 @@ class Controller(QObject):
             self.cloud_sync()
 
     def _cloud_delete(self, uuids: list[str]) -> None:
-        key = self.cloud_key
+        hc = self._hc()
 
         def work():
-            hc = cloud.Healthchecks(key)
             for u in uuids:
                 try:
                     hc.delete_check(u)

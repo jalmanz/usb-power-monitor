@@ -9,8 +9,8 @@ from datetime import datetime
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
-    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox,
+    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QSpinBox,
     QSplitter,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -182,9 +182,9 @@ class FlashDialog(QDialog):
 
         boards = " or ".join(firmware_bundle.supported().values()) or "a supported XIAO board"
         if self.fresh:
-            what = ("This installs the USB Power Monitor software on the board connected to "
+            what = ("This installs the Wattchdog software on the board connected to "
                     f"<b>{port}</b>.<br><br><b>Anything currently on that board will be erased.</b> "
-                    f"Only continue if this is the {boards} you want to use as a USB Power Monitor.")
+                    f"Only continue if this is the {boards} you want to use as a Wattchdog monitor.")
         else:
             new = firmware_bundle.bundled_version() or "?"
             change = (f"reinstalls firmware version {new} on" if current_version == new else
@@ -289,7 +289,7 @@ class FlashDialog(QDialog):
             supported = firmware_bundle.supported()
             if chip not in supported:
                 pretty = chip.upper().replace("ESP32", "ESP32-").rstrip("-")
-                return self._fail(f"This board is an {pretty}. USB Power Monitor works with: "
+                return self._fail(f"This board is an {pretty}. Wattchdog works with: "
                                   f"{', '.join(supported.values())}.", retry=False)
             self.chip, self.bundle = chip, firmware_bundle.load_bundle(chip)
             self.details.appendPlainText(f"--- {self.bundle.name}: installing firmware ---")
@@ -337,7 +337,7 @@ class FlashDialog(QDialog):
             self.close_btn.setEnabled(True)
             self.close_btn.setText("Close")
             if hello.get("ver") == want:
-                self.status.setText(f"✅ USB Power Monitor firmware version {want} is installed and running.")
+                self.status.setText(f"✅ Wattchdog firmware version {want} is installed and running.")
                 self.installed.emit(port, hello)
             else:
                 self.status.setText(f"⚠ The device restarted but reports version {hello.get('ver')}.")
@@ -367,21 +367,21 @@ class FlashDialog(QDialog):
 
 
 class CloudSetupDialog(QDialog):
-    """Step-by-step setup of healthchecks.io alerts, written for non-technical users."""
+    """Step-by-step alert setup (healthchecks.io or a custom server), written for non-technical users."""
 
     def __init__(self, ctl: Controller, parent=None):
         super().__init__(parent)
         self.ctl = ctl
-        self.setWindowTitle("Alerts (healthchecks.io)")
-        self.setMinimumWidth(600)
+        self.setWindowTitle("Alerts")
+        self.setMinimumWidth(620)
         lay = QVBoxLayout(self)
 
         intro = QLabel(
             "<h3>Set up alerts</h3>"
-            "Your power monitor device checks in with the free <b>healthchecks.io</b> service every minute. "
-            "If the check-ins stop — because the equipment it's plugged into lost power, the <b>whole house</b> "
-            "lost power, or the home internet is down — healthchecks.io emails you, and emails again when "
-            "they resume. This computer does not need to stay on.")
+            "Your Wattchdog device checks in with an alert service every minute. If the check-ins stop "
+            "— because the equipment it's plugged into lost power, the <b>whole house</b> lost power, or the "
+            "home internet is down — the service emails you, and emails again when they resume. This "
+            "computer does not need to stay on.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
@@ -403,6 +403,19 @@ class CloudSetupDialog(QDialog):
         self.setup_box = QWidget()
         sl = QVBoxLayout(self.setup_box)
         sl.setContentsMargins(0, 8, 0, 0)
+        sl.addWidget(QLabel("<b>Which alert service do you want to use?</b>"))
+        self.hosted_radio = QRadioButton("healthchecks.io — free, nothing to install (recommended)")
+        self.custom_radio = QRadioButton("A custom server — your own, or one someone runs for you")
+        group = QButtonGroup(self)
+        group.addButton(self.hosted_radio)
+        group.addButton(self.custom_radio)
+        sl.addWidget(self.hosted_radio)
+        sl.addWidget(self.custom_radio)
+
+        # healthchecks.io steps
+        self.hosted_box = QWidget()
+        hl = QVBoxLayout(self.hosted_box)
+        hl.setContentsMargins(0, 6, 0, 0)
         step1 = QLabel("<b>Step 1.</b> Create a free healthchecks.io account: on their website click "
                        "<b>Sign Up</b> (top right), enter the email address that should receive the "
                        "alerts, and open the sign-in link they email you.")
@@ -414,6 +427,35 @@ class CloudSetupDialog(QDialog):
                        "<b>API Access</b>, click <b>Create API key</b>. Use the regular key, <i>not</i> the "
                        "read-only one, and copy it.")
         step2.setWordWrap(True)
+        hl.addWidget(step1)
+        hl.addWidget(b1, alignment=Qt.AlignmentFlag.AlignLeft)
+        hl.addWidget(step2)
+        sl.addWidget(self.hosted_box)
+
+        # custom server steps
+        self.custom_box = QWidget()
+        xl = QVBoxLayout(self.custom_box)
+        xl.setContentsMargins(0, 6, 0, 0)
+        c1 = QLabel("<b>Step 1.</b> Enter the server's address. If someone else runs the server, they will "
+                    "give it to you.")
+        c1.setWordWrap(True)
+        self.server_edit = QLineEdit(ctl.cfg.cloud_server)
+        self.server_edit.setPlaceholderText("https://alerts.example.com")
+        open_server = QPushButton("Open the server's website")
+        open_server.clicked.connect(self._open_server)
+        srow = QHBoxLayout()
+        srow.addWidget(self.server_edit, 1)
+        srow.addWidget(open_server)
+        c2 = QLabel("<b>Step 2.</b> Log in on the server's website (ask whoever runs it for an account if "
+                    "you don't have one). Open your project and click <b>Settings</b> at the top. Under "
+                    "<b>API Access</b>, click <b>Create API key</b>. Use the regular key, <i>not</i> the "
+                    "read-only one, and copy it.")
+        c2.setWordWrap(True)
+        xl.addWidget(c1)
+        xl.addLayout(srow)
+        xl.addWidget(c2)
+        sl.addWidget(self.custom_box)
+
         step3 = QLabel("<b>Step 3.</b> Paste the API key here and click Connect:")
         self.key_edit = QLineEdit()
         self.key_edit.setPlaceholderText("Paste API key")
@@ -422,10 +464,13 @@ class CloudSetupDialog(QDialog):
         krow = QHBoxLayout()
         krow.addWidget(self.key_edit, 1)
         krow.addWidget(self.connect_btn)
-        for w in (step1, b1, step2, step3):
-            sl.addWidget(w, alignment=Qt.AlignmentFlag.AlignLeft if w is b1 else Qt.AlignmentFlag(0))
+        sl.addWidget(step3)
         sl.addLayout(krow)
         lay.addWidget(self.setup_box)
+
+        (self.custom_radio if ctl.cfg.cloud_server else self.hosted_radio).setChecked(True)
+        self.hosted_radio.toggled.connect(self._choice_changed)
+        self._choice_changed()
 
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -436,21 +481,44 @@ class CloudSetupDialog(QDialog):
         ctl.devices_changed.connect(self._refresh)
         self._refresh()
 
+    def _choice_changed(self, *_):
+        custom = self.custom_radio.isChecked()
+        self.hosted_box.setVisible(not custom)
+        self.custom_box.setVisible(custom)
+        self.adjustSize()
+
+    def _server(self) -> str:
+        """The chosen service: "" for healthchecks.io, else the cleaned-up custom address (ValueError if bad)."""
+        if not self.custom_radio.isChecked():
+            return ""
+        if not self.server_edit.text().strip():
+            raise ValueError("enter the server's address in step 1")
+        return cloud_mod.normalize_server(self.server_edit.text())
+
+    def _open_server(self):
+        try:
+            server = self._server()
+        except ValueError as e:
+            self.status.setText(f"⚠ Server address: {e}.")
+            return
+        self.status.setText("")
+        QDesktopServices.openUrl(QUrl(cloud_mod.site_root(server)))
+
     def _refresh(self):
         on = self.ctl.cloud_enabled()
         self.connected_box.setVisible(on)
         self.setup_box.setVisible(not on)
         if not on:
             return
+        label, url = self.ctl.service_name(), self.ctl.service_url()
         devs = list(self.ctl.cfg.devices.values())
         lines = []
         for d in devs:
             lines.append(f"• <b>{d.name}</b>: {cloud_text(self.ctl, d)}")
         need_usb = [d for d in devs if not d.cloud_on_device]
-        text = ("✅ <b>Connected to healthchecks.io.</b> Alerts go to the email address of your "
-                "healthchecks.io account. To alert more people, or to get phone push notifications "
-                "(free <i>ntfy</i> app), add them under <b>Integrations</b> at "
-                "<a href='https://healthchecks.io/'>healthchecks.io</a>.<br><br>")
+        text = (f"✅ <b>Connected to {label}.</b> Alerts go to the email address of your {label} account. "
+                "To alert more people, or to get phone notifications, add them under <b>Integrations</b> "
+                f"at <a href='{url}/'>{label}</a>.<br><br>")
         text += "<br>".join(lines) if lines else "No devices paired yet."
         if need_usb:
             text += ("<br><br><b>Last step:</b> plug each device marked “plug in” into this computer "
@@ -458,46 +526,52 @@ class CloudSetupDialog(QDialog):
         self.connected_label.setText(text)
 
     def _connect(self):
+        try:
+            server = self._server()
+        except ValueError as e:
+            self.status.setText(f"⚠ Server address: {e}.")
+            return
+        label = cloud_mod.service_label(server)
         key = self.key_edit.text().strip()
         if len(key) < 16:
-            self.status.setText("⚠ That doesn't look like an API key. Copy the whole key from healthchecks.io.")
+            self.status.setText(f"⚠ That doesn't look like an API key. Copy the whole key from {label}.")
             return
         self.connect_btn.setEnabled(False)
-        self.status.setText("Checking the key…")
+        self.status.setText(f"Checking {label} and the key…")
 
         def ok(channels):
             self.connect_btn.setEnabled(True)
-            self.ctl.cloud_connect(key)
+            self.ctl.cloud_connect(key, server)
             if channels:
                 where = ", ".join(f"{c.get('kind', '')}: {c.get('name', '')}".strip(": ") for c in channels)
                 self.status.setText(f"✅ Connected. Alerts will be sent via: {where}")
             else:
                 self.status.setText(
-                    "⚠ Connected, but your healthchecks.io project has no way to alert you yet. On "
-                    "healthchecks.io open <b>Integrations</b>, add <b>Email</b> with your address, then click "
+                    f"⚠ Connected, but your {label} project has no way to alert you yet. On "
+                    f"{label} open <b>Integrations</b>, add <b>Email</b> with your address, then click "
                     "Close here and reopen this window.")
             self._refresh()
 
         def fail(msg):
             self.connect_btn.setEnabled(True)
             self.status.setText(f"❌ Could not connect: {msg}")
-        run_async(lambda: Controller.cloud_test_key(key), ok, fail)
+        run_async(lambda: Controller.cloud_test_key(key, server), ok, fail)
 
     def _disconnect(self):
+        label = self.ctl.service_name()
         if QMessageBox.question(
                 self, "Turn off alerts",
-                "Turn off alerts? This deletes the checks this app created on healthchecks.io, and no "
-                "alerts will be sent for any device.") \
+                f"Turn off alerts? This deletes the checks this app created on {label}, and no "
+                "alerts will be sent for any device. To switch to a different alert service, turn alerts "
+                "off here, then connect the other service.") \
                 == QMessageBox.StandardButton.Yes:
             self.ctl.cloud_disconnect()
             self.status.setText("Alerts are off.")
             self._refresh()
 
 
-
-
 def cloud_text(ctl: Controller, d) -> str:
-    """One-line alert (healthchecks.io) status for a device."""
+    """One-line alert-service status for a device."""
     if not ctl.cloud_enabled():
         return "Alerts not set up"
     st = ctl.cloud_state.get(d.mac, {})
@@ -530,8 +604,8 @@ def _alert_delay_box(value_s: int) -> QSpinBox:
     box.setRange(2, 60)
     box.setSuffix(" min")
     box.setValue(max(2, min(60, round(value_s / 60))))
-    box.setToolTip("How long after the device's last check-in healthchecks.io alerts you. The device checks "
-                   "in every minute; 2 minutes is the shortest healthchecks.io allows.")
+    box.setToolTip("How long after the device's last check-in the alert service alerts you. The device "
+                   "checks in every minute; 2 minutes is the shortest allowed.")
     return box
 
 
@@ -674,7 +748,8 @@ class ConfigureDeviceDialog(QDialog):
             assert self.link
             cloud_res = self.ctl.cloud_prepare(self.mac, name, alert_after)
             if cloud_res.get("error"):
-                raise RuntimeError(f"healthchecks.io: {cloud_res['error']}. Check your internet connection.")
+                raise RuntimeError(f"{self.ctl.service_name()}: {cloud_res['error']}. Check your internet "
+                                   "connection.")
             serial_link.configure(self.link, ssid=ssid, password=password, name=name,
                                   interval_s=interval, threshold_s=min(alert_after, 3600), key=key,
                                   ping_url=cloud_res.get("ping_url", ""), antenna=antenna)
@@ -718,7 +793,7 @@ class ConfigureDeviceDialog(QDialog):
 # ---------------------------------------------------------------- main window
 
 class MainWindow(QMainWindow):
-    COLS = ["Device", "Armed", "Alerts (healthchecks.io)", "Seen on this network", "WiFi signal", "Device uptime",
+    COLS = ["Device", "Armed", "Alerts", "Seen on this network", "WiFi signal", "Device uptime",
             "MAC"]
 
     def __init__(self, ctl: Controller):
@@ -737,19 +812,19 @@ class MainWindow(QMainWindow):
         f.setPointSize(f.pointSize() + 1)
         f.setBold(True)
         self.arm_btn.setFont(f)
-        self.arm_btn.setToolTip("Arms or disarms every device at once. Disarming pauses the healthchecks.io "
-                                "checks, so no alerts are sent (for example during maintenance). Use each "
+        self.arm_btn.setToolTip("Arms or disarms every device at once. Disarming pauses the alert "
+                                "service's checks, so no alerts are sent (for example during maintenance). Use each "
                                 "device's own button to arm or disarm just that device.")
         self.arm_btn.clicked.connect(self._arm_all_clicked)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.summary.setOpenExternalLinks(True)
         self.test_btn = QPushButton("Send test alert")
-        self.test_btn.setToolTip("Makes healthchecks.io send a real DOWN alert for the selected device now; an "
+        self.test_btn.setToolTip("Makes the alert service send a real DOWN alert for the selected device now; an "
                                  "UP alert follows within a minute when the device checks in again.")
         self.test_btn.clicked.connect(self._test_alert)
         fw_btn = QPushButton("Install firmware…")
-        fw_btn.setToolTip("Install or update the USB Power Monitor software on a XIAO connected by USB")
+        fw_btn.setToolTip("Install or update the Wattchdog software on a XIAO connected by USB")
         fw_btn.clicked.connect(self._install_firmware_clicked)
         self.cfg_btn = QPushButton("Set up device…")
         self.cfg_btn.clicked.connect(self._configure_clicked)
@@ -886,11 +961,12 @@ class MainWindow(QMainWindow):
                 item.setData(Qt.ItemDataRole.UserRole, d.mac)
                 item.setForeground(QBrush(QColor(colors[col])) if colors[col] else QBrush())
             self.table.item(row, 3).setToolTip("Live heartbeats received on this computer's network. For "
-                                               "troubleshooting only; alerts come from healthchecks.io.")
+                                               "troubleshooting only; alerts come from "
+                                               f"{ctl.service_name()}.")
 
         if not ctl.cloud_enabled():
             summary = (f"<b style='color:{RED}'>Alerts are not set up.</b> Click <b>Alerts…</b> to connect "
-                       "a free healthchecks.io account.")
+                       "a free healthchecks.io account or a custom server.")
         elif not devs:
             summary = "No devices yet. Plug a XIAO ESP32-S3 into this computer with a USB data cable."
         elif n_down:
@@ -941,7 +1017,7 @@ class MainWindow(QMainWindow):
         if not d:
             return
         if d.armed and QMessageBox.question(
-                self, "Disarm device?", f"Disarm “{d.name}”? healthchecks.io pauses its alerts until you arm it "
+                self, "Disarm device?", f"Disarm “{d.name}”? {self.ctl.service_name()} pauses its alerts until you arm it "
                 "again. Other devices are not affected.") != QMessageBox.StandardButton.Yes:
             return
         self.ctl.set_device_armed(mac, not d.armed)
@@ -952,7 +1028,7 @@ class MainWindow(QMainWindow):
             return
         if n_armed == n_all:
             if QMessageBox.question(
-                    self, "Disarm all?", f"Disarm all {n_all} device(s)? healthchecks.io pauses their alerts until "
+                    self, "Disarm all?", f"Disarm all {n_all} device(s)? {self.ctl.service_name()} pauses their alerts until "
                     "you arm them again.") == QMessageBox.StandardButton.Yes:
                 self.ctl.set_all_armed(False)
         else:
@@ -991,7 +1067,7 @@ class MainWindow(QMainWindow):
         if not mac:
             return
         name = self.ctl.cfg.devices[mac].name
-        if QMessageBox.question(self, "Remove device", f"Remove “{name}” ({mac})? Its healthchecks.io check is "
+        if QMessageBox.question(self, "Remove device", f"Remove “{name}” ({mac})? Its {self.ctl.service_name()} check is "
                                 "deleted and no more alerts are sent for it. You can add it again over USB.") \
                 == QMessageBox.StandardButton.Yes:
             self.ctl.forget_device(mac)
@@ -1006,7 +1082,7 @@ class MainWindow(QMainWindow):
         self.bring_to_front()
         if QMessageBox.question(
                 self, "ESP32 board connected",
-                f"An ESP32 board was connected ({port}), but it isn't running the USB Power Monitor software.\n\n"
+                f"An ESP32 board was connected ({port}), but it isn't running the Wattchdog software.\n\n"
                 "If this is the XIAO ESP32-S3 you want to use as a power monitor, install the software on it now? "
                 "Anything currently on the board will be erased.") == QMessageBox.StandardButton.Yes:
             self._flash(port, None)
@@ -1019,7 +1095,7 @@ class MainWindow(QMainWindow):
                                     "with a USB data cable (some cables are charge-only), then try again.")
             return
         found = self.detector.found
-        labels = [f"{p} — USB Power Monitor v{found[p].get('ver')} ({found[p]['mac']})" if p in found
+        labels = [f"{p} — Wattchdog v{found[p].get('ver')} ({found[p]['mac']})" if p in found
                   else f"{p} — other or no software" for p in ports]
         if len(ports) == 1:
             idx = 0
@@ -1117,7 +1193,7 @@ class MainWindow(QMainWindow):
                 "No power monitor device found on USB.\n\nPlug the XIAO ESP32-S3 into this computer with a USB "
                 "data cable (some cables are charge-only). A new XIAO needs its software installed first: "
                 "click Install firmware…"
-                + (f"\n\nESP32 boards seen without USB Power Monitor software: {', '.join(ports)}" if ports else ""))
+                + (f"\n\nESP32 boards seen without Wattchdog software: {', '.join(ports)}" if ports else ""))
             self.detector.scan()
             return
         if len(found) == 1:

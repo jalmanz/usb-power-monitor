@@ -1,4 +1,4 @@
 @echo off
-rem Double-click to start USB Power Monitor from source (after the one-time setup in README.md).
+rem Double-click to start Wattchdog from source (after the one-time setup in README.md).
 cd /d "%~dp0"
 start "" ".venv\Scripts\pythonw.exe" -m sump_monitor %*

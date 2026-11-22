@@ -52,7 +52,7 @@ class DeviceConfig:
     paired_at: str = ""
     # Cloud check-in (healthchecks.io): check UUID, the URL the device pings, and whether the
     # device has been given that URL over USB yet.
-    armed: bool = True               # False = its healthchecks.io check is paused (no alerts)
+    armed: bool = True               # False = its cloud check is paused (no alerts)
     cloud_uuid: str = ""
     cloud_ping_url: str = ""
     cloud_on_device: bool = False
@@ -60,7 +60,8 @@ class DeviceConfig:
 
 @dataclass
 class AppConfig:
-    cloud_enabled: bool = False      # healthchecks.io cloud check-in (API key lives in keyring)
+    cloud_enabled: bool = False      # cloud check-in (API key lives in keyring)
+    cloud_server: str = ""           # "" = healthchecks.io; else a self-hosted server's https:// address
     low_rssi_dbm: int = LOW_RSSI_DBM
     devices: dict[str, DeviceConfig] = field(default_factory=dict)
 

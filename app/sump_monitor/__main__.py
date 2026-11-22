@@ -42,7 +42,7 @@ def main() -> int:
     lock.setStaleLockTime(0)
     if not lock.tryLock(100):
         QMessageBox.information(None, APP_DISPLAY_NAME,
-                                "USB Power Monitor is already open.")
+                                "Wattchdog is already open.")
         return 0
 
     from .controller import Controller

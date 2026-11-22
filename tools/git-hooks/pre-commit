@@ -1,0 +1,35 @@
+#!/bin/sh
+# Blocks commits that contain secrets or personal details.
+# Enable once per clone:  git config core.hooksPath tools/git-hooks
+#
+# 1. gitleaks (https://github.com/gitleaks/gitleaks) scans the staged changes for keys and passwords.
+# 2. Optional personal-details check: if `git config wattchdog.privatePatterns` names a file kept
+#    OUTSIDE this repo (one case-insensitive extended regex per line, # for comments), any staged
+#    line matching one of them blocks the commit. Keep that file private: it lists what to hide.
+set -e
+
+if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks git --pre-commit --staged --redact --no-banner --exit-code 1 || {
+        echo "pre-commit: gitleaks found a possible secret (see above). Commit blocked." >&2
+        exit 1
+    }
+else
+    echo "pre-commit: gitleaks is not installed; secret scan skipped (brew install gitleaks)." >&2
+fi
+
+patterns=$(git config --get wattchdog.privatePatterns || true)
+if [ -n "$patterns" ] && [ -f "$patterns" ]; then
+    rules=$(mktemp)
+    trap 'rm -f "$rules"' EXIT
+    grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$patterns" > "$rules" || true
+    if [ -s "$rules" ]; then
+        hits=$( { git diff --cached --no-color -U0 --diff-filter=ACMR | grep '^+' | grep -v '^+++'
+                  git diff --cached --name-only --diff-filter=ACMR; } | grep -inE -f "$rules" || true)
+        if [ -n "$hits" ]; then
+            echo "pre-commit: staged changes contain personal details listed in $patterns:" >&2
+            printf '%s\n' "$hits" | cut -c1-160 >&2
+            echo "Commit blocked." >&2
+            exit 1
+        fi
+    fi
+fi

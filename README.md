@@ -1,21 +1,22 @@
-# USB Power Monitor
+# Wattchdog
 
 Get an email (or a phone notification) when equipment with a USB port loses power, including during a
 whole-house power outage. It was built for sump pump controllers, and works with anything whose USB port
 is powered when the equipment is on.
 
-A small **Seeed XIAO ESP32-S3** board plugs into the equipment's USB port (for example a sump pump
-controller) and connects to your home WiFi. Every minute it **checks in** with **healthchecks.io**, a free monitoring service. If
-the check-ins stop, healthchecks.io emails you, and it emails you again when they resume. Check-ins stop
-when:
+A small **Seeed XIAO ESP32-S3 or ESP32-C6** board plugs into the equipment's USB port (for example a
+sump pump controller) and connects to your home WiFi. Every minute it **checks in** with
+**healthchecks.io**, a free monitoring service, or with [your own alert server](docs/self-hosting.md).
+If the check-ins stop, the service emails you, and it emails you again when they resume. Check-ins
+stop when:
 - the equipment (for example the sump pump controller) loses power,
 - the whole house loses power, or
 - the home internet goes down.
 
-The **USB Power Monitor** desktop app is only for **setup, control, and troubleshooting**:
+The **Wattchdog** desktop app is only for **setup, control, and troubleshooting**:
 - install the software on the XIAO,
 - give it your WiFi details,
-- connect healthchecks.io,
+- connect the alert service (healthchecks.io or your own server),
 - arm and disarm,
 - check each device's status.
 
@@ -25,12 +26,12 @@ Your computer does **not** need to stay on for alerts to work.
  Basement                                        Internet
 ┌───────────────────────────┐   check-in    ┌─────────────────┐   no check-in   ┌───────────┐
 │ Sump pump controller      │   every 60 s  │ healthchecks.io │   for ~3 min?   │ Your email│
-│   USB port ── XIAO ESP32  │ ────────────▶ │  (free account) │ ──────────────▶ │ / phone   │
-└───────────────────────────┘   over WiFi   └─────────────────┘   DOWN / UP     └───────────┘
-            ▲ USB (setup only)
+│   USB port ── XIAO ESP32  │ ────────────▶ │  (or your own   │ ──────────────▶ │ / phone   │
+└───────────────────────────┘   over WiFi   │   server)       │   DOWN / UP     └───────────┘
+            ▲ USB (setup only)              └─────────────────┘
    ┌────────┴────────┐
-   │ Sump Pump       │  install firmware · WiFi setup · connect alerts
-   │ Monitor app     │  arm / disarm · status · test alert
+   │ Wattchdog app   │  install firmware · WiFi setup · connect alerts
+   │                 │  arm / disarm · status · test alert
    └─────────────────┘
 ```
 
@@ -42,6 +43,7 @@ A step-by-step user manual for households (Mac and Windows, from scratch) is in
 - [What you need](#what-you-need)
 - [1. Install the app](#1-install-the-app)
 - [2. Set up alerts (healthchecks.io)](#2-set-up-alerts-healthchecksio)
+  - [Using a custom server instead](#using-a-custom-server-instead)
 - [3. Add a device](#3-add-a-device)
 - [4. Test it](#4-test-it)
 - [Using the app](#using-the-app)
@@ -67,7 +69,7 @@ A step-by-step user manual for households (Mac and Windows, from scratch) is in
 
 ### macOS
 
-**Prebuilt app:** copy `USB Power Monitor.app` into your **Applications** folder. The first time you open
+**Prebuilt app:** copy `Wattchdog.app` into your **Applications** folder. The first time you open
 it, macOS may say the developer can't be verified. Right-click the app, choose **Open**, then click
 **Open**. You can also build the app yourself; see [For developers](#for-developers).
 
@@ -110,6 +112,19 @@ On healthchecks.io, open **Integrations** to add:
 - Telegram, Pushover, and others.
 
 Text messages and phone calls need a paid healthchecks.io plan.
+
+### Using a custom server instead
+
+Wattchdog also works with a self-hosted copy of
+[Healthchecks](https://github.com/healthchecks/healthchecks), the open-source software behind
+healthchecks.io: your own, or one someone runs for you. In **Alerts…**, choose **A custom server**,
+enter its address (for example `https://alerts.example.com`), and paste an API key from that server's
+website. The app checks that the device will trust the server's HTTPS certificate.
+
+To run one yourself, see [docs/self-hosting.md](docs/self-hosting.md).
+
+To switch services later, click **Alerts… → Turn off alerts**, connect the other one, then plug each
+device in by USB once so it gets its new check-in address.
 
 ## 3. Add a device
 
@@ -170,7 +185,7 @@ internet access when you switch.
 | Column | What it shows |
 |---|---|
 | **Armed** | Green **Armed** = alerts on, grey **Disarmed** = paused. Click to switch. |
-| **Alerts (healthchecks.io)** | The status that matters, refreshed every minute: **✔ Checking in**, **Waiting for first check-in**, **⚠ DOWN — alert sent**, **Paused (disarmed)**, or **Plug in by USB to finish setup** |
+| **Alerts** | The status that matters, refreshed every minute: **✔ Checking in**, **Waiting for first check-in**, **⚠ DOWN — alert sent**, **Paused (disarmed)**, or **Plug in by USB to finish setup** |
 | **Seen on this network** | Live heartbeats the device sends every 10 s on your local network. For troubleshooting only: if a device shows here but isn't checking in, the problem is the internet connection, not the device. |
 | **WiFi signal** | Orange below −80 dBm. Move the router, add a mesh node or extender, or check the antenna. |
 | **Device uptime** | Time since the device last restarted. A low number after an outage means it lost power. |
@@ -234,15 +249,28 @@ fails, so consider a **battery-backup or water-powered backup sump pump** to pro
 ### Repository layout
 
 ```
-firmware/   PlatformIO project for the XIAO ESP32-S3
+firmware/   PlatformIO project for the XIAO ESP32-S3 and ESP32-C6
 app/        Python desktop app (PySide6)
   sump_monitor/            the app
   sump_monitor/firmware/   firmware images the app installs (built by tools/update_firmware_bundle.py)
   tests/                   unit tests (pytest)
   tools/                   build_standalone.py, update_firmware_bundle.py, make_icons.py,
                            signing.py, fake_device.py
+docs/       self-hosting.md: running your own alert server
+tools/      git-hooks/pre-commit: blocks commits containing secrets
 README.md
 ```
+
+### Before your first commit
+
+Turn on the pre-commit hook. It scans each commit for keys and passwords with
+[gitleaks](https://github.com/gitleaks/gitleaks) (`brew install gitleaks`):
+
+```bash
+git config core.hooksPath tools/git-hooks
+```
+
+GitHub Actions runs the same scan on every push (`.github/workflows/secret-scan.yml`).
 
 ### Run from source
 
@@ -257,11 +285,11 @@ python3 -m venv .venv
 ### Build the standalone app
 
 ```bash
-.venv/bin/python tools/build_standalone.py            # macOS: dist/USB Power Monitor.app
+.venv/bin/python tools/build_standalone.py            # macOS: dist/Wattchdog.app
 .venv/bin/python tools/build_standalone.py --install  # macOS: also copy into /Applications
 ```
 
-On Windows the build produces `dist\USB Power Monitor\USB Power Monitor.exe`.
+On Windows the build produces `dist\Wattchdog\Wattchdog.exe`.
 
 On macOS the app is signed with a self-signed local identity, created on first build in its own keychain
 (`tools/signing.py`). It isn't a Developer ID, so Gatekeeper still needs a right-click → Open the first
@@ -292,8 +320,12 @@ and the app to keep test data separate from a real installation.
 ## How it works (technical)
 
 **Cloud check-in.**
-- The app uses the healthchecks.io v3 API with your project's API key, stored in the OS credential
-  store as a single item.
+- The app uses the Healthchecks v3 API (healthchecks.io, or a custom server's `/api/v3`) with your
+  project's API key, stored in the OS credential store as a single item. A custom server's address
+  is kept in the app's settings file.
+- Before connecting to a custom server, the app checks that its HTTPS certificate chains to one of
+  the firmware's root CAs (`DEVICE_TRUSTED_ROOTS` in `cloud.py`; a test keeps it in sync with
+  `firmware/src/root_cas.h`).
 - It creates one check per device:
   - period 60 s,
   - grace = alert delay − 60 s (at least 60 s),
@@ -345,5 +377,5 @@ and the app to keep test data separate from a real installation.
 **Security notes.**
 - Someone with the ping URL could send fake check-ins, which would hide a real outage. It's kept only
   in the device and the app's settings file.
-- The healthchecks.io API key can only manage that project's checks.
+- The API key can only manage that project's checks.
 - The WiFi password is stored on the device in flash and is never sent back over USB.
