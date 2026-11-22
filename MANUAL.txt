@@ -85,9 +85,13 @@ sends a DOWN alert.
 You need one monitor device per sump pump, a USB-C data cable, a computer for
 setup, and an email address.
 
-  Seeed Studio XIAO ESP32-S3
-      One per sump pump. The plain and "Sense" versions both work. Keep its
-      small stick-on antenna attached; basements often have weak WiFi.
+  Seeed Studio XIAO ESP32-S3 or XIAO ESP32-C6
+      One per sump pump. Either board works; the app recognises which one you
+      plug in.
+      - XIAO ESP32-S3 (plain or "Sense"): keep its small stick-on antenna
+        attached; basements often have weak WiFi.
+      - XIAO ESP32-C6: has a built-in antenna, plus a connector for an
+        optional external antenna that you choose in the app.
 
   USB-C DATA cable
       Some cables only charge and carry no data. If the computer never
@@ -302,7 +306,7 @@ STEP 2: INSTALL ITS SOFTWARE
   * A XIAO that is already up to date skips straight to Step 3.
 
 A progress bar runs for about 30 seconds. Keep the device plugged in until it
-says "USB Power Monitor firmware version 2 is installed and running.", then
+says "USB Power Monitor firmware version 3 is installed and running.", then
 click Close. Installing on a new board erases anything already on it.
 
 Nothing happens when you plug it in? Click "Install firmware..." at the top
@@ -326,6 +330,11 @@ The app then asks "Set it up now?" Click Yes and fill in:
   Alert after no check-in for
       3 min is the default; 2 min is the shortest. A longer delay avoids
       alerts from brief internet glitches.
+
+  Antenna (XIAO ESP32-C6 only)
+      "Built-in antenna" unless an external antenna is attached to the
+      board's small round U.FL connector; then choose "External antenna".
+      Choosing External with nothing attached leaves almost no WiFi range.
 
 Click "Save to device". The app saves the settings, reads them back to check
 them, creates the device's alert on healthchecks.io, and waits for the device
@@ -568,7 +577,9 @@ PROBLEM: "The device has not joined WiFi yet"
 
 PROBLEM: Light keeps blinking slowly at the sump pump
     It cannot reach WiFi there. Move the router or add a WiFi extender or
-    mesh point nearer the basement. Make sure the antenna is attached.
+    mesh point nearer the basement. On a XIAO ESP32-S3, make sure the
+    antenna is attached. On a XIAO ESP32-C6, try an external antenna and
+    set Antenna to External.
 
 PROBLEM: Alerts column stays "Waiting for first check-in"
     Wait 2 minutes. If "Seen on this network" shows the device, your WiFi

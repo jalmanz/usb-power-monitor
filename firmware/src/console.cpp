@@ -58,6 +58,8 @@ static void fillIdentity(JsonDocument& r) {
     r["fw"]  = SUMPMON_FW_NAME;
     r["ver"] = SUMPMON_FW_VERSION;
     r["mac"] = deviceMac();
+    r["chip"] = SUMPMON_CHIP;
+    r["ant_ctl"] = (bool)HAS_ANTENNA_SWITCH;
 }
 
 static void cmdHello(const JsonDocument& req) {
@@ -75,6 +77,7 @@ static void cmdGet(const JsonDocument& req) {
     r["name"]     = g_settings.name;
     r["int"]      = g_settings.intervalS;
     r["thr"]      = g_settings.thresholdS;
+    r["ant"]      = g_settings.antenna;
     r["pass_set"] = g_settings.pass.length() > 0;
     r["pass_fp"]  = fingerprint((const uint8_t*)g_settings.pass.c_str(), g_settings.pass.length());
     r["key_set"]  = g_settings.hasKey;
@@ -145,6 +148,15 @@ static void cmdSet(const JsonDocument& req) {
             return replyError(req, "ping must be empty or an https:// URL up to 200 characters");
         next.pingUrl = v;
     }
+    bool antennaChanged = false;
+    if (!req["ant"].isNull()) {
+        if (!req["ant"].is<int>()) return replyError(req, "ant must be 0 (built-in) or 1 (external)");
+        int v = req["ant"];
+        if (v != ANTENNA_BUILTIN && v != ANTENNA_EXTERNAL) return replyError(req, "ant must be 0 (built-in) or 1 (external)");
+        if (v == ANTENNA_EXTERNAL && !HAS_ANTENNA_SWITCH) return replyError(req, "this board has no antenna switch");
+        antennaChanged = next.antenna != v;
+        next.antenna = (uint8_t)v;
+    }
     if (req["key"].is<const char*>()) {
         if (!fromHex(req["key"], next.key, PAIRING_KEY_LEN)) return replyError(req, "key must be 64 hex characters");
         next.hasKey = true;
@@ -157,6 +169,7 @@ static void cmdSet(const JsonDocument& req) {
     r["ok"] = true;
     reply(r, req);
     cloudSetUrl(g_settings.pingUrl);
+    if (antennaChanged) applyAntenna();
     if (wifiChanged) requestWifiRestart();
 }
 

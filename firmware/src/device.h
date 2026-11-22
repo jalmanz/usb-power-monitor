@@ -9,3 +9,4 @@ uint32_t    heartbeatsSent();
 const char* wifiStateName();      // "unconfigured" | "connecting" | "connected"
 void        requestWifiRestart(); // apply new SSID/password
 void        requestReboot(uint32_t delayMs);
+void        applyAntenna();     // route the radio to the antenna chosen in g_settings

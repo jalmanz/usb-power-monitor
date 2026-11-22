@@ -9,7 +9,7 @@ from datetime import datetime
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox,
     QSplitter,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -160,30 +160,37 @@ class DeviceDetector(QObject):
 # ---------------------------------------------------------------- dialogs
 
 class FlashDialog(QDialog):
-    """Installs the firmware bundled with the app onto a XIAO over USB (esptool in a child process)."""
+    """Installs the firmware bundled with the app onto a XIAO over USB (esptool in a child process).
+
+    A board already running this firmware reports its chip; any other board is identified first
+    (esptool chip-id), then the matching firmware is installed."""
     installed = Signal(str, dict)          # port, hello from the freshly flashed device
 
-    def __init__(self, detector: DeviceDetector, port: str, current_version: int | None, parent=None):
+    def __init__(self, detector: DeviceDetector, port: str, current_version: int | None,
+                 chip: str | None = None, parent=None):
         super().__init__(parent)
         self.detector, self.port = detector, port
-        self.bundle = firmware_bundle.load_bundle()
-        self.fresh = current_version is None   # not running our firmware → wipe the board first
+        self.fresh = current_version is None   # not running our firmware → identify it, wipe it first
+        self.chip = None if self.fresh else (chip or "esp32s3")    # firmware v2 and older: S3 only
+        self.bundle = firmware_bundle.load_bundle(self.chip) if self.chip else None
         self.proc: QProcess | None = None
+        self.phase = "flash"
         self.parser: firmware_bundle.ProgressParser | None = None
         self._output: list[str] = []
         self.setWindowTitle("Install firmware")
         self.setMinimumWidth(520)
 
+        boards = " or ".join(firmware_bundle.supported().values()) or "a supported XIAO board"
         if self.fresh:
             what = ("This installs the USB Power Monitor software on the board connected to "
                     f"<b>{port}</b>.<br><br><b>Anything currently on that board will be erased.</b> "
-                    "Only continue if this is the XIAO ESP32-S3 you want to use as a USB Power Monitor.")
+                    f"Only continue if this is the {boards} you want to use as a USB Power Monitor.")
         else:
-            new = self.bundle.version if self.bundle else "?"
+            new = firmware_bundle.bundled_version() or "?"
             change = (f"reinstalls firmware version {new} on" if current_version == new else
                       f"updates firmware version {current_version} to version {new} on")
             what = (f"This {change} the power monitor on <b>{port}</b>.<br>"
-                    "Its WiFi settings and pairing are kept.")
+                    "Its WiFi settings are kept.")
         intro = QLabel(what + "<br><br>Keep the device plugged in until this finishes (about 30 seconds).")
         intro.setWordWrap(True)
         self.bar = QProgressBar()
@@ -204,9 +211,9 @@ class FlashDialog(QDialog):
         self.close_btn = self.buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
         self.start_btn.clicked.connect(self._start)
         self.close_btn.clicked.connect(self.reject)
-        if self.bundle is None:
+        if not firmware_bundle.supported() or (self.chip and self.bundle is None):
             self.start_btn.setEnabled(False)
-            self.status.setText("❌ This copy of the app doesn't include firmware files.")
+            self.status.setText("❌ This copy of the app doesn't include firmware for this board.")
 
         lay = QVBoxLayout(self)
         lay.addWidget(intro)
@@ -217,17 +224,27 @@ class FlashDialog(QDialog):
         lay.addWidget(self.buttons)
 
     def _start(self):
-        assert self.bundle
         self.detector.busy.add(self.port)
         self.start_btn.setEnabled(False)
         self.close_btn.setEnabled(False)
-        self.parser = firmware_bundle.ProgressParser(self.bundle)
         self._output.clear()
         self.details.clear()
         self.bar.setValue(0)
+        if self.bundle is None:
+            self.phase = "detect"
+            self.status.setText("Identifying the board…")
+            self._run(firmware_bundle.detect_args(self.port))
+        else:
+            self._start_flash()
+
+    def _start_flash(self):
+        self.phase = "flash"
+        self.parser = firmware_bundle.ProgressParser(self.bundle)
         self.status.setText(self.parser.status)
-        cmd = firmware_bundle.self_command() + ["--esptool"] + \
-            firmware_bundle.esptool_args(self.bundle, self.port, erase_all=self.fresh)
+        self._run(firmware_bundle.esptool_args(self.bundle, self.port, erase_all=self.fresh))
+
+    def _run(self, esptool_args: list[str]):
+        cmd = firmware_bundle.self_command() + ["--esptool"] + esptool_args
         self.proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONUNBUFFERED", "1")
@@ -239,6 +256,8 @@ class FlashDialog(QDialog):
         self.proc.start(cmd[0], cmd[1:])
 
     def _read(self):
+        if self.proc is None:
+            return
         data = bytes(self.proc.readAllStandardOutput()).decode(errors="replace")
         for line in data.replace("\r", "\n").splitlines():
             if not line.strip():
@@ -246,22 +265,38 @@ class FlashDialog(QDialog):
             self._output.append(line)
             if not line.lstrip().startswith("Writing at"):     # keep the details pane readable
                 self.details.appendPlainText(line)
-            self.parser.feed(line)
-        self.bar.setValue(int(self.parser.percent))
-        if self.parser.status:
+            if self.phase == "flash" and self.parser:
+                self.parser.feed(line)
+        if self.phase == "flash" and self.parser:
+            self.bar.setValue(int(self.parser.percent))
             self.status.setText(self.parser.status)
+
+    def _fail(self, message: str, retry: bool = True):
+        self.detector.busy.discard(self.port)
+        self.status.setText("❌ " + message)
+        self.start_btn.setText("Try again")
+        self.start_btn.setEnabled(retry)
+        self.close_btn.setEnabled(True)
 
     def _finished(self, code, _status=None):
         if self.proc is None:
             return
         self.proc = None
+        if self.phase == "detect":
+            chip = firmware_bundle.parse_chip("\n".join(self._output))
+            if code != 0 or chip is None:
+                return self._fail(self._explain_failure())
+            supported = firmware_bundle.supported()
+            if chip not in supported:
+                pretty = chip.upper().replace("ESP32", "ESP32-").rstrip("-")
+                return self._fail(f"This board is an {pretty}. USB Power Monitor works with: "
+                                  f"{', '.join(supported.values())}.", retry=False)
+            self.chip, self.bundle = chip, firmware_bundle.load_bundle(chip)
+            self.details.appendPlainText(f"--- {self.bundle.name}: installing firmware ---")
+            self._output.clear()
+            return self._start_flash()
         if code != 0:
-            self.detector.busy.discard(self.port)
-            self.status.setText("❌ " + self._explain_failure())
-            self.start_btn.setText("Try again")
-            self.start_btn.setEnabled(True)
-            self.close_btn.setEnabled(True)
-            return
+            return self._fail(self._explain_failure())
         self.bar.setValue(100)
         self.status.setText("Installed. Waiting for the device to restart…")
         QTimer.singleShot(2500, self._confirm)
@@ -275,8 +310,9 @@ class FlashDialog(QDialog):
             return ("Could not start the installer on the board. Unplug the XIAO, hold its small "
                     "“B” (BOOT) button while plugging it back in, release the button, then click "
                     "Try again.")
-        if "chip" in out and "esp32-s3" not in out and "not" in out:
-            return "This board isn't an ESP32-S3. The power monitor needs a Seeed XIAO ESP32-S3."
+        if "wrong chip" in out or ("this chip is" in out and "not" in out):
+            return ("The board doesn't match the firmware. Unplug it, plug it back in, and click "
+                    "Install firmware… again so the app can identify it.")
         last = next((ln for ln in reversed(self._output) if ln.strip()), "unknown error")
         return f"Installation failed: {last.strip()}"
 
@@ -556,10 +592,19 @@ class ConfigureDeviceDialog(QDialog):
         self.name.setMaxLength(32)
         self.alert_after = _alert_delay_box(ctl.cfg.devices[self.mac].threshold_s if known
                                             else config.DEFAULT_THRESHOLD_S)
+        # Boards with an antenna switch (XIAO ESP32-C6): built-in ceramic or external U.FL antenna.
+        self.has_antenna_switch = bool(hello.get("ant_ctl"))
+        self.antenna = QComboBox()
+        self.antenna.addItems(["Built-in antenna", "External antenna (U.FL connector)"])
+        self.antenna.setToolTip("Choose External only if an antenna is screwed or clipped onto the board's "
+                                "small round U.FL connector. With no antenna attached, External gives almost "
+                                "no WiFi range.")
         form.addRow("WiFi network (SSID):", self.ssid)
         form.addRow("WiFi password:", pw_row)
         form.addRow("Device name:", self.name)
         form.addRow("Alert after no check-in for:", self.alert_after)
+        if self.has_antenna_switch:
+            form.addRow("Antenna:", self.antenna)
 
         self.status = QLabel("Reading current settings from the device…")
         self.status.setWordWrap(True)
@@ -591,6 +636,8 @@ class ConfigureDeviceDialog(QDialog):
         self._pass_set = bool(info.get("pass_set"))
         self._old_ssid = info.get("ssid", "")
         self._interval = int(info.get("int") or config.DEFAULT_INTERVAL_S)
+        if self.has_antenna_switch:
+            self.antenna.setCurrentIndex(1 if info.get("ant") == 1 else 0)
         self.status.setText(f"Device WiFi status: {info.get('wifi')}." + (
             f" IP {info['ip']}, signal {rssi_text(info.get('rssi'))}." if info.get("ip") else ""))
         self.save_btn.setEnabled(True)
@@ -603,6 +650,7 @@ class ConfigureDeviceDialog(QDialog):
         pw = self.password.text()
         alert_after = self.alert_after.value() * 60
         interval = getattr(self, "_interval", config.DEFAULT_INTERVAL_S)
+        antenna = self.antenna.currentIndex() if self.has_antenna_switch else None
         err = None
         if not ssid:
             err = "Enter the WiFi network name."
@@ -629,7 +677,7 @@ class ConfigureDeviceDialog(QDialog):
                 raise RuntimeError(f"healthchecks.io: {cloud_res['error']}. Check your internet connection.")
             serial_link.configure(self.link, ssid=ssid, password=password, name=name,
                                   interval_s=interval, threshold_s=min(alert_after, 3600), key=key,
-                                  ping_url=cloud_res.get("ping_url", ""))
+                                  ping_url=cloud_res.get("ping_url", ""), antenna=antenna)
             return cloud_res
 
         def written(cloud_res):
@@ -948,8 +996,8 @@ class MainWindow(QMainWindow):
                 == QMessageBox.StandardButton.Yes:
             self.ctl.forget_device(mac)
 
-    def _flash(self, port: str, current_version: int | None) -> None:
-        dlg = FlashDialog(self.detector, port, current_version, self)
+    def _flash(self, port: str, current_version: int | None, chip: str | None = None) -> None:
+        dlg = FlashDialog(self.detector, port, current_version, chip, self)
         update = current_version is not None
         dlg.installed.connect(lambda p, h: QTimer.singleShot(0, lambda: self._device_plugged(p, h, quiet=update)))
         dlg.exec()
@@ -971,7 +1019,7 @@ class MainWindow(QMainWindow):
                                     "with a USB data cable (some cables are charge-only), then try again.")
             return
         found = self.detector.found
-        labels = [f"{p} — power monitor v{found[p].get('ver')} ({found[p]['mac']})" if p in found
+        labels = [f"{p} — USB Power Monitor v{found[p].get('ver')} ({found[p]['mac']})" if p in found
                   else f"{p} — other or no software" for p in ports]
         if len(ports) == 1:
             idx = 0
@@ -981,11 +1029,13 @@ class MainWindow(QMainWindow):
                 return
             idx = labels.index(choice)
         port = ports[idx]
-        self._flash(port, found[port].get("ver") if port in found else None)
+        hello = found.get(port)
+        self._flash(port, hello.get("ver") if hello else None, hello.get("chip") if hello else None)
 
     def _needs_update(self, port: str, hello: dict) -> bool:
         """Offer a firmware update if the device is older than the bundled firmware. True = stop here."""
-        bundle = firmware_bundle.load_bundle()
+        chip = hello.get("chip", "esp32s3")          # firmware v2 and older only existed for the S3
+        bundle = firmware_bundle.load_bundle(chip)
         ver = hello.get("ver", 0)
         if not bundle or ver >= bundle.version:
             return False
@@ -995,7 +1045,7 @@ class MainWindow(QMainWindow):
                 f"The power monitor on {port} has firmware version {ver}. This app includes version "
                 f"{bundle.version}, which is needed for alerts and to change its settings.\n\n"
                 "Update it now? Its WiFi settings are kept.") == QMessageBox.StandardButton.Yes:
-            self._flash(port, ver)
+            self._flash(port, ver, chip)
         return True
 
     def _device_plugged(self, port: str, hello: dict, quiet: bool = False):

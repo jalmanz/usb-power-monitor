@@ -23,7 +23,8 @@ FLASH_BAUD = 921600          # ignored by the ESP32-S3's native USB, used by USB
 @dataclass(frozen=True)
 class Bundle:
     version: int
-    chip: str
+    chip: str                          # "esp32s3", "esp32c6" (esptool --chip name)
+    name: str                          # board name for people, e.g. "Seeed XIAO ESP32-S3"
     files: list[tuple[str, Path]]      # (hex offset, image path)
 
     @property
@@ -31,15 +32,48 @@ class Bundle:
         return sum(p.stat().st_size for _, p in self.files)
 
 
-def load_bundle() -> Bundle | None:
+def _manifest() -> dict | None:
     try:
-        m = json.loads((BUNDLE_DIR / "manifest.json").read_text())
-        files = [(off, BUNDLE_DIR / name) for off, name in m["files"]]
+        return json.loads((BUNDLE_DIR / "manifest.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def supported() -> dict[str, str]:
+    """chip -> board name, for every board this app can install firmware on."""
+    m = _manifest() or {}
+    return {chip: b.get("name", chip) for chip, b in (m.get("boards") or {}).items()}
+
+
+def load_bundle(chip: str = "esp32s3") -> Bundle | None:
+    m = _manifest()
+    try:
+        b = m["boards"][chip]
+        files = [(off, BUNDLE_DIR / rel) for off, rel in b["files"]]
         if not all(p.is_file() for _, p in files):
             return None
-        return Bundle(int(m["version"]), m["chip"], files)
-    except (OSError, ValueError, KeyError):
+        return Bundle(int(m["version"]), chip, b.get("name", chip), files)
+    except (TypeError, KeyError, ValueError):
         return None
+
+
+def bundled_version() -> int:
+    m = _manifest()
+    return int(m["version"]) if m else 0
+
+
+def detect_args(port: str) -> list[str]:
+    """esptool arguments that only identify the chip (used for boards not running our firmware)."""
+    return ["--port", port, "--before", "usb-reset", "--after", "hard-reset", "chip-id"]
+
+
+_CHIP_RE = re.compile(r"(?:Connected to|Chip type:|Chip is)\s+(ESP32(?:-[A-Z0-9]+)?)", re.I)
+
+
+def parse_chip(output: str) -> str | None:
+    """'Connected to ESP32-C6 on …' -> 'esp32c6'."""
+    m = _CHIP_RE.search(output)
+    return m.group(1).lower().replace("-", "") if m else None
 
 
 def esptool_args(bundle: Bundle, port: str, erase_all: bool = False) -> list[str]:

@@ -10,6 +10,7 @@ static void applyDefaults() {
     g_settings.pass       = "";
     g_settings.name       = DEFAULT_DEVICE_NAME;
     g_settings.pingUrl    = "";
+    g_settings.antenna    = ANTENNA_BUILTIN;
     g_settings.intervalS  = DEFAULT_INTERVAL_S;
     g_settings.thresholdS = DEFAULT_THRESHOLD_S;
     memset(g_settings.key, 0, sizeof(g_settings.key));
@@ -24,6 +25,7 @@ void settingsLoad() {
     g_settings.pass       = p.getString("pass", "");
     g_settings.name       = p.getString("name", DEFAULT_DEVICE_NAME);
     g_settings.pingUrl    = p.getString("ping", "");
+    g_settings.antenna    = p.getUChar("ant", ANTENNA_BUILTIN) ? ANTENNA_EXTERNAL : ANTENNA_BUILTIN;
     g_settings.intervalS  = p.getUShort("int", DEFAULT_INTERVAL_S);
     g_settings.thresholdS = p.getUShort("thr", DEFAULT_THRESHOLD_S);
     if (p.getBytesLength("key") == PAIRING_KEY_LEN) {
@@ -46,6 +48,7 @@ bool settingsSave() {
     ok &= putStr("pass", g_settings.pass);
     ok &= putStr("name", g_settings.name);
     ok &= putStr("ping", g_settings.pingUrl);
+    ok &= p.putUChar("ant", g_settings.antenna) == 1;
     ok &= p.putUShort("int", g_settings.intervalS) == 2;
     ok &= p.putUShort("thr", g_settings.thresholdS) == 2;
     if (g_settings.hasKey) {

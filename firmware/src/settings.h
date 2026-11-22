@@ -7,6 +7,7 @@ struct Settings {
     String   pass;
     String   name;
     String   pingUrl;      // cloud check-in URL (e.g. https://hc-ping.com/<uuid>), empty = off
+    uint8_t  antenna;      // ANTENNA_BUILTIN / ANTENNA_EXTERNAL (boards with an antenna switch)
     uint16_t intervalS;
     uint16_t thresholdS;
     uint8_t  key[PAIRING_KEY_LEN];

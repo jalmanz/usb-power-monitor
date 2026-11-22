@@ -142,12 +142,12 @@ class FakeLink:
 
     def __init__(self, corrupt=None):
         self.s = {"ssid": "", "pass": "", "name": "Sump pump controller", "int": 10, "thr": 90, "key": b"",
-                  "ping": ""}
+                  "ping": "", "ant": 0}
         self.corrupt = corrupt
 
     def command(self, cmd, timeout=3, **f):
         assert cmd == "set"
-        for k in ("ssid", "pass", "name", "int", "thr", "ping"):
+        for k in ("ssid", "pass", "name", "int", "thr", "ping", "ant"):
             if k in f:
                 self.s[k] = f[k]
         if "key" in f:
@@ -159,7 +159,7 @@ class FakeLink:
     def get(self):
         return {"ok": True, "mac": MAC, "ssid": self.s["ssid"], "name": self.s["name"], "int": self.s["int"],
                 "thr": self.s["thr"], "pass_fp": protocol.fingerprint(self.s["pass"].encode()),
-                "ping_fp": protocol.fingerprint(self.s["ping"].encode()),
+                "ping_fp": protocol.fingerprint(self.s["ping"].encode()), "ant": self.s["ant"],
                 "key_fp": protocol.fingerprint(self.s["key"]) if isinstance(self.s["key"], bytes) else "x"}
 
 
@@ -183,9 +183,10 @@ def test_configure_detects_mismatch(field, label):
 from sump_monitor import firmware_bundle  # noqa: E402
 
 
-def test_bundle_present_and_preserves_nvs():
-    b = firmware_bundle.load_bundle()
-    assert b is not None and b.chip == "esp32s3" and b.version >= 2
+@pytest.mark.parametrize("chip", ["esp32s3", "esp32c6"])
+def test_bundle_present_and_preserves_nvs(chip):
+    b = firmware_bundle.load_bundle(chip)
+    assert b is not None and b.chip == chip and b.version >= 3
     offsets = {name.name: int(off, 16) for off, name in b.files}
     assert offsets == {"bootloader.bin": 0x0, "partitions.bin": 0x8000, "boot_app0.bin": 0xE000,
                        "firmware.bin": 0x10000}
@@ -195,8 +196,17 @@ def test_bundle_present_and_preserves_nvs():
         assert end <= 0x9000 or start >= 0xE000, path.name
 
 
+def test_supported_boards_and_chip_detection():
+    assert set(firmware_bundle.supported()) == {"esp32s3", "esp32c6"}
+    assert firmware_bundle.load_bundle("esp32c3") is None
+    assert firmware_bundle.parse_chip("Connecting...\nConnected to ESP32-C6 on /dev/x:\nChip type: ESP32-C6") == "esp32c6"
+    assert firmware_bundle.parse_chip("Connected to ESP32-S3 on COM5:") == "esp32s3"
+    assert firmware_bundle.parse_chip("Connected to ESP32 on COM5:") == "esp32"
+    assert firmware_bundle.parse_chip("A fatal error occurred: Failed to connect") is None
+
+
 def test_esptool_args():
-    b = firmware_bundle.load_bundle()
+    b = firmware_bundle.load_bundle("esp32s3")
     a = firmware_bundle.esptool_args(b, "/dev/cu.test")
     assert a[:4] == ["--chip", "esp32s3", "--port", "/dev/cu.test"] and "usb-reset" in a
     assert "--erase-all" not in a
@@ -204,7 +214,7 @@ def test_esptool_args():
 
 
 def test_progress_parser():
-    pp = firmware_bundle.ProgressParser(firmware_bundle.load_bundle())
+    pp = firmware_bundle.ProgressParser(firmware_bundle.load_bundle("esp32s3"))
     for line in ["Connecting...", "Writing at 0x00004e10 ━━━ 100.0% 12.71kB/12.71kB",
                  "Wrote 19984 bytes (13011 compressed) at 0x00000000", "Hash of data verified.",
                  "Wrote 3072 bytes", "Wrote 8192 bytes", "Writing at 0x0001bfac ╸ 50.0% 16.00kB/650.08kB"]:
@@ -240,3 +250,14 @@ def test_old_global_disarm_migrates_to_each_device(tmp_path, monkeypatch):
     assert config.load().devices[MAC].armed is False
     (tmp_path / "config.json").write_text(_json.dumps({"devices": {MAC: {"mac": MAC, "name": "B"}}}))
     assert config.load().devices[MAC].armed is True
+
+
+def test_configure_external_antenna_verified():
+    link = FakeLink()
+    serial_link.configure(link, ssid="Home", password="hunter22", name="B", interval_s=10, threshold_s=180,
+                          key=KEY, antenna=1)
+    assert link.s["ant"] == 1
+    link = FakeLink(corrupt="ant")
+    with pytest.raises(serial_link.DeviceError, match="antenna"):
+        serial_link.configure(link, ssid="Home", password="hunter22", name="B", interval_s=10, threshold_s=180,
+                              key=KEY, antenna=1)

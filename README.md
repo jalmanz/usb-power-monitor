@@ -53,8 +53,10 @@ A step-by-step user manual for households (Mac and Windows, from scratch) is in
 
 ## What you need
 
-- A **Seeed Studio XIAO ESP32-S3**. The plain version and the "Sense" camera version both work. Attach
-  its small external antenna; basements often have weak WiFi.
+- A **Seeed Studio XIAO ESP32-S3** or **XIAO ESP32-C6**. The app recognises which board you plug in.
+  - **ESP32-S3** (plain or "Sense"): attach its small external antenna; basements often have weak WiFi.
+  - **ESP32-C6**: has a built-in antenna, plus a U.FL connector for an optional external one. Choose
+    which one to use in device setup.
 - A **USB-C data cable**. Some cables only charge and carry no data, and those won't work for setup.
 - A **2.4 GHz WiFi network** with internet access. The ESP32 can't join 5 GHz-only networks. Most home
   routers broadcast both bands under one name, which is fine.
@@ -124,6 +126,8 @@ Plug the XIAO into your computer with the USB data cable. The app takes you thro
    - **Device name**, for example *Basement sump pump*. This name appears in the alerts.
    - **Alert after no check-in for:** 3 minutes is the default, and 2 is the minimum. A shorter delay
      alerts sooner. A longer one avoids alerts from brief WiFi or internet glitches.
+   - **Antenna** (XIAO ESP32-C6 only): **Built-in**, or **External** if an antenna is attached to its
+     U.FL connector. External with nothing attached leaves almost no WiFi range.
 
    Click **Save to device**. The app saves the settings, reads them back to check them, creates the
    device's healthchecks.io check, and waits for the XIAO to join WiFi. You should see **"✅ Connected to

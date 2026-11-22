@@ -110,11 +110,15 @@ def open_device(port: str, attempts: int = 3) -> tuple[DeviceLink, dict]:
 
 
 def configure(link: DeviceLink, *, ssid: str, password: str | None, name: str,
-              interval_s: int, threshold_s: int, key: bytes, ping_url: str = "") -> dict:
+              interval_s: int, threshold_s: int, key: bytes, ping_url: str = "",
+              antenna: int | None = None) -> dict:
     """Write settings, then read them back and verify. password=None keeps the device's current one.
-    ping_url is the cloud check-in URL ("" turns cloud check-in off on the device)."""
+    ping_url is the cloud check-in URL ("" turns cloud check-in off on the device).
+    antenna: 0 = built-in, 1 = external (only for boards that report "ant_ctl"); None = leave as is."""
     fields = {"ssid": ssid, "name": name, "int": interval_s, "thr": threshold_s, "key": key.hex(),
               "ping": ping_url}
+    if antenna is not None:
+        fields["ant"] = antenna
     if password is not None:
         fields["pass"] = password
     link.command("set", timeout=5, **fields)
@@ -135,6 +139,8 @@ def configure(link: DeviceLink, *, ssid: str, password: str | None, name: str,
         mismatches.append("WiFi password")
     if info.get("ping_fp") != fingerprint(ping_url.encode()):
         mismatches.append("cloud check-in address")
+    if antenna is not None and info.get("ant") != antenna:
+        mismatches.append("antenna")
     if mismatches:
         raise DeviceError("read-back did not match for: " + ", ".join(mismatches))
     return info

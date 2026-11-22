@@ -38,6 +38,16 @@ uint32_t    heartbeatsSent()   { return s_sent; }
 void        requestWifiRestart() { s_wifiRestart = true; }
 void        requestReboot(uint32_t delayMs) { s_rebootAt = millis() + delayMs; if (!s_rebootAt) s_rebootAt = 1; }
 
+void applyAntenna() {
+#if HAS_ANTENNA_SWITCH
+    // The board's startup code already powers the RF switch and selects the built-in antenna.
+    pinMode(WIFI_ENABLE, OUTPUT);
+    digitalWrite(WIFI_ENABLE, LOW);
+    pinMode(WIFI_ANT_CONFIG, OUTPUT);
+    digitalWrite(WIFI_ANT_CONFIG, g_settings.antenna == ANTENNA_EXTERNAL ? HIGH : LOW);
+#endif
+}
+
 const char* wifiStateName() {
     if (!settingsConfigured()) return "unconfigured";
     return WiFi.status() == WL_CONNECTED ? "connected" : "connecting";
@@ -183,6 +193,7 @@ void setup() {
     cloudBegin();
     settingsLoad();
     cloudSetUrl(g_settings.pingUrl);
+    applyAntenna();
     s_bootCount = settingsBumpBootCount();
 
     uint8_t mac[6];
@@ -198,7 +209,7 @@ void setup() {
     WiFi.setSleep(false);                // reliability over power; we're on USB power
     WiFi.setAutoReconnect(true);
 
-    consoleLog("sumpmon v%d  MAC %s  boot #%u  %s", SUMPMON_FW_VERSION, s_mac, s_bootCount,
+    consoleLog("sumpmon v%d (%s)  MAC %s  boot #%u  %s", SUMPMON_FW_VERSION, SUMPMON_CHIP, s_mac, s_bootCount,
                settingsConfigured() ? "configured" : "NOT CONFIGURED - connect the desktop app");
     s_downSince = millis();
     wifiBegin();
